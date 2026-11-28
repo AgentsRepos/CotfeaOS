@@ -168,6 +168,15 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
   `dpkg-deb -c` 校验）为实际验证入口；`release.yml`：`on push tags v*` +
   `workflow_dispatch` → matrix `[amd64,arm64]` → `build.mjs --arch` → upload-artifact
   → publish job 汇总 `SHA256SUMS` + notes → `gh release create`。
+- **`install.sh`**：在线路径读取 `AgentsRepos/CotfeaOS` 最新稳定 GitHub Release，
+  只走 HTTPS，对照该 Release 的 `SHA256SUMS` 校验后安装本架构的 `cotfea-server`
+  与 `cotfea-client`。有 `dpkg` 时装两个 `.deb`；没有 `dpkg` 时才把两个 tar.gz
+  解到系统根（它们是包目录树，不是可搬迁前缀，因此没有 `~/.local` 安装；Node
+  仍是外部环境，不在包内）。`./install.sh --local ./dist`（无参数且 `./dist`
+  目录存在时同样）只装本地目录，不访问 GitHub，且目录内必须有 `SHA256SUMS`。
+  两条路径都要求本机已有 Node.js >= 18，并且**不 enable / start**。尚无 Release
+  时在线路径明确失败并提示本地构建；脚本不创建 tag / Release。tarball 成员属主
+  由 `build.mjs` 写成 root（`--owner=0 --group=0`），避免记下 CI runner 的 uid。
 
 ### 3.9 目录树（Phase 3 落盘依据）
 
@@ -211,11 +220,11 @@ CotfeaOS/
   与终端（AC-17 ~ 20）必须以**可运行实现**通过，不得占位替代。
 - 架构侧的 11 步 Linux 验证与 CI 冒烟设计见 §6。
 
-## 6. 验证与 CI（本机不可实跑）
+## 6. 验证与 CI
 
-**Linux / CI 验证步骤**：① `corepack enable && pnpm -v` → `pnpm install`（有锁文件
-走 `--frozen-lockfile`；骨架期无锁文件走 `--no-frozen-lockfile` 并生成，提交后自动
-恢复冻结，见裁决 28）→ `pnpm -r build`，单跑 `pnpm --filter @cotfea/terminal build`
+**Linux / CI 验证步骤**：① `corepack enable && pnpm -v` → `pnpm install --frozen-lockfile`
+（`pnpm-lock.yaml` 已在仓库中；裁决 28 的无锁文件分支仍留在脚本里，只在锁文件缺失时
+才会走到）→ `pnpm -r build`，单跑 `pnpm --filter @cotfea/terminal build`
 验独立工程；
 ② `node scripts/build.mjs --arch amd64`（另 arm64）→ 2 deb + tar.gz + SHA256SUMS，
 `sha256sum -c`；③ 干净 Debian 12 `dpkg -i` 两包，`dpkg-deb -c` 核对布局、
@@ -234,7 +243,10 @@ CotfeaOS/
 **CI 验证入口**：`ci.yml` 在 amd64 / arm64 runner 装 `build-essential python3`，
 按 Node 18/20/22 各编译 `.node` 并做加载冒烟，校验产物路径与
 `process.versions.modules` 一致；容器内 `dpkg -i` + 启动 + `curl` / WS 冒烟，
-失败即阻断 release。**本机只能落盘骨架，CI 是唯一实跑验证入口。**
+失败即阻断 release。同一 workflow 的 `static-and-build` 还会跑 `scripts/test-install.sh`
+（不安装、不发布）。
+**GitHub Release 仍要等推送 `v*` tag 或手动运行 release workflow 之后才存在**；
+在线安装脚本在那之前会明确失败，并且不会自己打 tag 或发布。
 
 ## 7. 风险与已知限制
 

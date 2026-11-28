@@ -307,8 +307,10 @@ function buildArtifacts(pkg, stage) {
 
   // --root-owner-group 保证包内文件属主为 root:root（而非 CI runner 用户）。
   run('dpkg-deb', ['--build', '--root-owner-group', stage, deb]);
-  // tarball = 解包后的目录树（去掉仅 dpkg 需要的 DEBIAN/），便于手动部署 / 审阅。
-  run('tar', ['-czf', tgz, '-C', stage, '--exclude=./DEBIAN', '.']);
+  // tarball = 解包后的目录树（去掉仅 dpkg 需要的 DEBIAN/），便于审阅，
+  // 以及在没有 dpkg 的机器上按同一棵目录安装。--owner/--group 0 让成员属主
+  // 是 root，而不是 CI runner 的 uid。
+  run('tar', ['-czf', tgz, '-C', stage, '--exclude=./DEBIAN', '--owner=0', '--group=0', '.']);
   return [deb, tgz];
 }
 

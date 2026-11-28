@@ -507,6 +507,25 @@
 - 同步：`decisions.md` §3、`requirements.md` 默认项 4、根 README 双语技术栈表、
   `apps/server` 双语 README、`delivery-plan.md` §3.6。
 
+## 2026-11-28 · 在线安装脚本
+
+- 根目录 `install.sh` 增加与 mingle-cli 同类的 `curl | sh` 在线安装：识别
+  amd64/arm64，读取 `AgentsRepos/CotfeaOS` 最新稳定 GitHub Release，只走 HTTPS，
+  对照 `SHA256SUMS` 校验后安装本架构的 `cotfea-server` 与 `cotfea-client`。
+- 有 `dpkg` 时安装两个 `.deb`。没有 `dpkg` 时才把两个 tar.gz 解到系统根。
+  压缩包是包目录树，不是可搬迁前缀，因此**不做** `~/.local` 安装；Node 仍是
+  外部环境（`>= 18`），不打包。两条路径都**不** enable / start，并保留
+  「先本机 setup、再反代」的说明（裁决 21）。
+- 本地目录（显式路径，或无参数且 `./dist` 存在）不访问 GitHub，供本地构建和
+  CI 使用；目录内必须有 `SHA256SUMS`。尚无 Release 时在线路径明确失败，
+  提示本地构建，不创建 tag / Release。
+- `scripts/build.mjs` 打 tar.gz 时加上 `--owner=0 --group=0`，避免 tarball
+  记下 CI runner 的 uid。`release.yml` 的说明补上在线安装命令。
+- 根 README 双语里过时的「尚未提交锁文件 / LICENSE 将补 / 本机不能跑构建」
+  已改成与仓库一致的安装和发布说明。冻结的需求基线（两个 deb、Node 外部环境、
+  不自动启动服务、裁决 21）没有改。
+- **仍未发布 GitHub Release，也没有打 `v*` tag。**
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
@@ -515,8 +534,9 @@
 - 是否单列 `docs/architecture/`（产品文档语言已定稿，见变更 6）。
 - 资源目标实测（arm64 板）、两包共写 `/etc/cotfea/` 的目录归属与 `Suggests`。
 - 基线 v3.1 的 CI 验证结果与首版 release 版本号。
-- **首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库**（提交后三处安装入口
-  自动恢复 `--frozen-lockfile`；在此之前骨架期走 `--no-frozen-lockfile`，见裁决 28）。
+- ~~首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库~~ **已完成**：
+  `pnpm-lock.yaml` 已在仓库中，三处安装入口走 `--frozen-lockfile`。裁决 28 的
+  无锁文件分支仍留在脚本里。
 - **升级 pnpm 大版本时迁移构建脚本白名单**：当前 `onlyBuiltDependencies` 在根
   `package.json` 的 `pnpm` 字段（pnpm 10 语法）；新版 pnpm 用
   `pnpm-workspace.yaml` 的 `allowBuilds` / `strictDepBuilds`，硬错误语义也不同

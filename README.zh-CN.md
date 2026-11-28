@@ -9,8 +9,14 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 > 已冻结；**Phase 3 实现已落盘完成**（三个独立工程 `apps/{server,client,terminal}`、
 > packaging / scripts / CI / `install.sh` / `Taskfile.yml` 均已写入），**Phase 4
 > 静态一致性审查通过**（裁决 25~27 修正全部核验、跨文件契约闭合；复审另发现并
-> 修复 1 处 CI 首步阻断 —— 缺 `pnpm-lock.yaml`，裁决 28）。尚未发布
-> 可运行构建：本机无法启动外部进程，CI 为唯一实际验证入口。
+> 修复 1 处 CI 首步阻断 —— 当时缺 `pnpm-lock.yaml`，裁决 28）。`pnpm-lock.yaml`、
+> `LICENSE`、`NOTICE` 现已在仓库中。软件版本是 0.1.0。
+>
+> **还没有 GitHub Release**（没有 `v*` tag）。`.github/workflows/release.yml`
+> 会在推送 `v*` tag 或手动运行时构建 4 个 `.deb`、4 个 tarball 和 `SHA256SUMS`，
+> 再执行 `gh release create`。在那之前，在线安装脚本会明确失败并提示本地构建；
+> 它不会创建 tag，也不会发布 Release。CI（`.github/workflows/ci.yml`）负责构建
+> 安装包并检查安装脚本。
 >
 > **变更 8/9**：动手前 7 条决策已定稿，遗留 2 项按推荐关闭 —— Node 作外部环境
 > （`Depends: nodejs (>= 18)`、不打包进 deb、不锁 22）+ 纯 JS 原子 JSON 账号库；
@@ -18,6 +24,57 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 >
 > **变更 12**：「基础多窗口」升级为**完整桌面窗口系统** —— 拖拽移动、层级 / 焦点、
 > 三按钮与任务栏 / 最小化恢复均纳入本期。详见 `docs/product/`。
+
+## 安装
+
+仅 Linux amd64 / arm64。**目标机必须已经装有 Node.js 18 或更新版本。**
+两个包装 `Depends: nodejs (>= 18)`，不把 Node 打进包，也不锁 22。
+Debian 12 官方源的 Node 18.19.0 够用。Ubuntu 22.04 官方源是 12.22.9，不够：
+先用 NodeSource 安装 Node.js >= 18，或改用 Ubuntu 24.04。登录 CotfeaOS
+会得到该 server 宿主机上的真实 shell，身份是非 root 用户 `cotfea`。
+
+安装程序**不会** enable 或 start systemd。请先在本机完成首次 setup，再配置反向代理
+（裁决 21）。`cotfea-server` 只听 `127.0.0.1:8081`。第一次成功的
+`POST /setup/admin` 会把该请求的 Origin 写成唯一允许的来源，所以顺序是：
+
+1. 你决定启动两个服务的时机。
+2. 打开 `http://127.0.0.1:8080`，server 地址填 `http://127.0.0.1:8081`，完成初始化。
+3. 确认完成之后，才用反向代理把 server 暴露出去。
+
+### 从 GitHub Release 安装
+
+[`install.sh`](install.sh) 读取本仓库最新的稳定 Release，通过 HTTPS 下载本机架构的
+`cotfea-server` 和 `cotfea-client`，并对照该 Release 的 `SHA256SUMS` 校验。
+有 `dpkg` 时安装两个 `.deb`。没有 `dpkg` 时，把两个 tarball 解到 `/`。
+这两个压缩包是软件包的目录树（固定路径、`cotfea` 用户和 systemd），不是可搬到
+家目录的前缀，因此没有 `~/.local` 安装。
+
+**目前还没有发布 Release。** 在发布之前，下面的命令会失败，并说明如何本地构建。
+它不会创建 tag，也不会创建 GitHub Release。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+```
+
+只下载、不安装：
+
+```sh
+./install.sh --download
+```
+
+### 安装已经构建好的包
+
+这条路径不访问 GitHub，本地构建用的就是它。目录里要有 `SHA256SUMS`，以及本架构的
+两个 `.deb`（`cotfea-server_<version>_<arch>.deb` 和
+`cotfea-client_<version>_<arch>.deb`）。
+
+```sh
+sudo ./install.sh --local ./dist
+sudo ./install.sh ./dist amd64
+```
+
+不带参数时，如果 `./dist` 这个目录存在，就安装它。要改走 GitHub，加上 `--online`。
+没有 `dpkg` 的机器会改用同一目录里匹配的一对 `.tar.gz`。
 
 ## 本期交付内容
 
@@ -93,28 +150,25 @@ scripts/ · .github/workflows/     # 构建与发布
 `127.0.0.1`，反代层是网络边界，Bearer token 是真正的鉴权边界；token
 **长期有效、无过期**，请按长期凭据对待。完整权衡见 `docs/product/decisions.md`。
 
-## Linux 验证步骤（计划中，尚不可运行）
+## 本地构建安装包
 
-当前工作站无法启动外部进程，因此本机未执行任何构建或测试。在目标
-Debian 12 / Ubuntu 22.04 主机上的计划步骤：
+仓库已提交 `pnpm-lock.yaml`。在 Linux 上从检出目录构建：
 
 ```sh
 corepack enable && pnpm -v
-# 骨架期：仓库尚未提交 pnpm-lock.yaml（本机无法运行 pnpm，锁文件只能由 Linux / CI
-# 真实生成）。首次安装会生成它；生成后提交回仓库，CI / build.mjs / Taskfile
-# 会自动切回可复现的 --frozen-lockfile 安装。
-if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+pnpm install --frozen-lockfile
 pnpm -r build
-node scripts/build.mjs --arch amd64      # 以及 arm64
-sha256sum -c SHA256SUMS
-dpkg -i cotfea-server.deb cotfea-client.deb
-# 首次使用：在页面填写 server 地址，无需手工改配置文件
-systemctl enable --now cotfea-server cotfea-client
+node scripts/build.mjs --arch amd64      # 在对应机器上再构建 arm64
+(cd dist && sha256sum -c SHA256SUMS)
+sudo ./install.sh --local ./dist
 ```
 
-随后打开 `http://<host>:8080`，走通 初始化 → 登录 → 桌面 → 终端。
-验证步骤将在交付方案定稿时补全。
+这次安装不访问 GitHub，也不启用服务。包放好之后再自行启动，然后打开
+`http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
+推送 `v*` tag，或手动运行 Release workflow。pull request 不会发布 Release。
 
 ## 许可
 
-MIT。LICENSE 与 NOTICE 将随实现骨架一并加入。
+MIT。见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+
+CotfeaOS 与 fnOS / 飞牛没有官方隶属或背书关系。

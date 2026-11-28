@@ -23,7 +23,9 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > packaging / scripts / CI / `install.sh` / `Taskfile.yml` 均已写入），
 > **Phase 4 静态一致性审查通过**（裁决 25~27 修正全部核验、跨文件契约闭合；
 > 复审另发现并修复 1 处 CI 首步阻断，见变更 16 / 裁决 28）。
-> 尚未发布可运行构建；本机无法启动外部进程，**CI 为唯一实际验证入口**。
+> `pnpm-lock.yaml`、`LICENSE`、`NOTICE` 已在仓库中。**还没有 GitHub Release**
+> （没有 `v*` tag）。在线 `install.sh` 在 Release 出现之前会明确失败并提示本地构建，
+> 不会自己打 tag 或发布。CI 仍是构建、冒烟和安装脚本检查的验证入口。
 >
 > **变更 14 / 裁决 25~27**：本期不做版本门禁（版本字段仅作架构预留）；
 > 全仓软件版本统一 `0.1.0`（`3.1` 是需求基线号）；client unit 用
@@ -110,10 +112,13 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 
 ## 环境限制（如实标注）
 
-本机运行时无法启动外部进程（Bash `0xC0000005`；PowerShell 启动原生进程
-`AccessViolationException`），故文档与后续骨架只能落盘，`npm install` / 构建 / 测试
-**无法在本机实跑验证**。Node 22.22.2、npm、corepack 在 PATH，pnpm 未安装
-（CI 用 corepack 启用）。Linux 侧验证步骤在交付方案与根 README 中补齐。
+当时的 Windows 工作站无法启动外部进程（Bash `0xC0000005`；PowerShell 启动原生进程
+`AccessViolationException`），故那一轮文档与骨架只能落盘。Node 22.22.2、npm、corepack
+在 PATH，当时 pnpm 未安装（CI 用 corepack 启用）。
+
+> **2026-11-28：** 仓库已提交 `pnpm-lock.yaml`、`LICENSE` 与 `NOTICE`。上面那段说的是
+> 当时的工作站，不是现在的仓库。CI 可以构建安装包；**GitHub Release 仍未发布**。
+> 在线 `install.sh` 在 Release 出现之前会明确失败。
 
 > 本机 Node 22.22.2 是**开发环境事实**，不代表目标机：Debian 12 / Ubuntu 22.04
 > 官方源 `nodejs` 分别为 18.19.0 / 12.22.9，见 `decisions.md` §2.1。

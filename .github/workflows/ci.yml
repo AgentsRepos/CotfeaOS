@@ -27,6 +27,9 @@ jobs:
           # The packaged runtime stays Depends: nodejs (>= 18); this does not pin it.
           node-version: 22
 
+      - name: install.sh（伪造 Release，不安装、不打 tag、不发布）
+        run: sh scripts/test-install.sh
+
       - name: 启用 corepack / pnpm
         run: |
           corepack enable

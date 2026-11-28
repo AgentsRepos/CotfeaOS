@@ -12,9 +12,16 @@ and administered entirely from a browser.
 > packaging, scripts, CI, `install.sh` and `Taskfile.yml`), and **Phase 4 static
 > consistency review has passed** (decisions 25–27 verified, cross-file contracts
 > closed; a follow-up review also found and fixed a first-step CI blocker — missing
-> `pnpm-lock.yaml`, decision 28). No build is published yet — this workstation
-> cannot spawn external processes, so builds and tests are verified in CI, the only
-> real validation path.
+> `pnpm-lock.yaml`, decision 28). `pnpm-lock.yaml`, `LICENSE`, and `NOTICE` are
+> committed. The software version is 0.1.0.
+>
+> **No GitHub Release is published yet** (there is no `v*` tag).
+> `.github/workflows/release.yml` builds four `.deb` packages, four tarballs,
+> and `SHA256SUMS` when a `v*` tag is pushed or the workflow is run manually,
+> then runs `gh release create`. Until that release exists, the online installer
+> exits with an error and tells you to build locally. It does not create a tag
+> or a release. CI (`.github/workflows/ci.yml`) builds the packages and runs
+> the install-script checks.
 >
 > **Change 8/9**: the seven pre-implementation decisions are recorded and the two
 > open items are settled — Node is an external dependency (`Depends: nodejs (>= 18)`,
@@ -24,6 +31,62 @@ and administered entirely from a browser.
 > **Change 12**: the "minimal window system" is replaced by a **full desktop window
 > system** — dragging, z-order/focus, the three buttons and taskbar restore are all
 > in scope for this release. See `docs/product/`.
+
+## Install
+
+Linux amd64 and arm64. **Node.js 18 or newer must already be installed.**
+The packages depend on `nodejs (>= 18)` and do not bundle Node or pin Node 22.
+Debian 12's `nodejs` package (18.19.0) is enough. Ubuntu 22.04's package is
+12.22.9 and is not: install Node.js >= 18 from NodeSource, or use Ubuntu 24.04.
+Logging in gives a real shell on the server host as the non-root user `cotfea`.
+
+The installer does **not** enable or start systemd. Finish first-time setup on
+this machine before any reverse proxy (decision 21). `cotfea-server` listens
+on `127.0.0.1:8081` only. The first successful `POST /setup/admin` stores that
+request's Origin as the only allowed origin, so the order is:
+
+1. Start the two services when you choose to.
+2. Open `http://127.0.0.1:8080` and complete setup against `http://127.0.0.1:8081`.
+3. Only then publish the server through a reverse proxy.
+
+### From a GitHub Release
+
+[`install.sh`](install.sh) reads the latest stable release of this repository,
+downloads this machine's `cotfea-server` and `cotfea-client` packages over
+HTTPS, and checks them against that release's `SHA256SUMS`. On Debian or
+Ubuntu it installs the two `.deb` packages. Without `dpkg`, it unpacks the
+two tarballs onto `/`. Those archives are the package directory trees (fixed
+paths, the `cotfea` user, and systemd), not a portable prefix, so there is
+no install under `~/.local`.
+
+**No release is published yet.** Until one exists, the command fails and
+prints how to build locally. It does not create a tag or a GitHub Release.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+```
+
+Save the checksummed packages without installing them:
+
+```sh
+./install.sh --download
+```
+
+### From packages you already have
+
+This path does not contact GitHub. It is what a local build uses. The
+directory must contain `SHA256SUMS` plus the two `.deb` packages for this
+architecture (`cotfea-server_<version>_<arch>.deb` and
+`cotfea-client_<version>_<arch>.deb`).
+
+```sh
+sudo ./install.sh --local ./dist
+sudo ./install.sh ./dist amd64
+```
+
+With no arguments, an existing `./dist` directory is installed the same way.
+Pass `--online` to ignore it and use GitHub instead. On a machine without
+`dpkg`, the same directory's matching `.tar.gz` pair is used.
 
 ## What this release delivers
 
@@ -115,28 +178,27 @@ boundary, and the Bearer token is the real authentication boundary. The token is
 long-lived with no expiry, so treat it as a long-term credential. See
 `docs/product/decisions.md` for the full rationale.
 
-## Linux verification (planned, not runnable yet)
+## Build packages locally
 
-The current workstation cannot spawn external processes, so no build or test has
-been executed here. On a target Debian 12 / Ubuntu 22.04 host the plan is:
+`pnpm-lock.yaml` is committed. From a checkout, on Linux:
 
 ```sh
 corepack enable && pnpm -v
-# Skeleton phase: pnpm-lock.yaml is not committed yet (this workstation cannot run
-# pnpm). The first install generates it; commit it afterwards so CI / build.mjs
-# / Taskfile automatically switch back to reproducible --frozen-lockfile installs.
-if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+pnpm install --frozen-lockfile
 pnpm -r build
-node scripts/build.mjs --arch amd64      # and arm64
-sha256sum -c SHA256SUMS
-dpkg -i cotfea-server.deb cotfea-client.deb
-# first-run: enter the server address in the page — no manual config editing
-systemctl enable --now cotfea-server cotfea-client
+node scripts/build.mjs --arch amd64      # and, on that machine, arm64
+(cd dist && sha256sum -c SHA256SUMS)
+sudo ./install.sh --local ./dist
 ```
 
-Then open `http://<host>:8080` and walk through setup → login → desktop →
-terminal. Verification steps will be finalized with the delivery plan.
+That install does not contact GitHub and does not enable the services. Start
+them yourself after the package is on disk, then open `http://127.0.0.1:8080`
+and finish setup before adding a reverse proxy. Publishing is a separate step:
+push a `v*` tag, or run the Release workflow. This repository does not publish
+from a pull request.
 
 ## License
 
-MIT. LICENSE and NOTICE will be added with the implementation skeleton.
+MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+CotfeaOS is not affiliated with or endorsed by fnOS / 飞牛.
