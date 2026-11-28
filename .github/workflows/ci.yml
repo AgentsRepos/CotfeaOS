@@ -166,8 +166,31 @@ jobs:
           echo "编译 node-pty@$PTY_VER  Node $(node -v)  ABI=$ABI  arch=$ARCH"
           npm install "node-pty@${PTY_VER}" --no-audit --no-fund
           PTY_PKG_DIR="$(pwd)/node_modules/node-pty"
-          PTY_NODE="$(find "$PTY_PKG_DIR" -type f -name pty.node | head -n 1 || true)"
-          [ -n "$PTY_NODE" ] || { echo "未产出 pty.node"; exit 1; }
+          # node-pty 的 npm 包自带 prebuilds/{darwin,win32}-*/pty.node。
+          # `find | head -n 1` 按目录顺序取第一个，有时拷到 Mach-O / PE，
+          # dlopen 就报 invalid ELF header；而 spawn() 走 loadNativeModule()，
+          # 优先 build/Release/pty.node，所以冒烟仍能通过。只拷那一份，并拒绝非 ELF。
+          PTY_NODE=""
+          NODE_ARCH="$(node -p process.arch)"
+          for rel in build/Release/pty.node build/Debug/pty.node "prebuilds/linux-${NODE_ARCH}/pty.node"; do
+            cand="$PTY_PKG_DIR/$rel"
+            if [ -s "$cand" ]; then
+              PTY_NODE="$cand"
+              break
+            fi
+          done
+          if [ -z "$PTY_NODE" ]; then
+            echo "未找到本机 node-pty 原生模块。包内 *.node："
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          MAGIC="$(od -An -t x1 -N 4 "$PTY_NODE" | tr -d ' \n')"
+          if [ "$MAGIC" != "7f454c46" ]; then
+            echo "拒绝非 ELF pty.node: $PTY_NODE (magic=$MAGIC)"
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          echo "使用 $PTY_NODE"
 
           # 加载冒烟：真正 spawn 一次 bash 并读回输出
           node -e '
