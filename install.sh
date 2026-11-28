@@ -326,13 +326,15 @@ fetch_latest() {
 checksum_of() {
   name=$1
   sums_file=$2
+  # length() instead of a brace interval: Debian 12 mawk does not treat
+  # brace intervals as syntax, so a real SHA256SUMS line would look missing.
   awk -v name="$name" '
     {
       hash = $1
       fname = $2
       gsub(/\r/, "", fname)
       sub(/^\*/, "", fname)
-      if (fname == name && hash ~ /^[0-9a-fA-F]{64}$/) {
+      if (fname == name && length(hash) == 64 && hash ~ /^[0-9a-fA-F]+$/) {
         print hash
         found = 1
         exit
@@ -398,7 +400,7 @@ download_sums() {
   sums_url=$(asset_url "SHA256SUMS")
   sums=$tmp/SHA256SUMS
   download_url "$sums_url" "$sums"
-  if ! awk 'NF >= 2 && $1 ~ /^[0-9a-fA-F]{64}$/ { found=1; exit } END { if (!found) exit 1 }' "$sums"; then
+  if ! awk 'NF >= 2 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { found=1; exit } END { if (!found) exit 1 }' "$sums"; then
     die "the downloaded SHA256SUMS has no package checksums. Refusing to install."
   fi
   printf 'CotfeaOS install: downloaded SHA256SUMS for %s\n' "$tag"

@@ -266,6 +266,12 @@ bash -n "$INSTALL"
 dash -n "$INSTALL"
 printf 'ok syntax\n'
 
+# Debian 12 mawk ignores {n} interval syntax, so SHA256 checks must use length().
+if grep -F '{64}' "$INSTALL" >/dev/null 2>&1; then
+  fail "install.sh uses {64} in a regex; Debian 12 mawk will not match SHA256SUMS"
+fi
+printf 'ok sha256 awk is mawk-safe\n'
+
 grep -q -- '--owner=0' "$ROOT/scripts/build.mjs" || fail "build.mjs must store tarball owner 0"
 grep -q -- '--group=0' "$ROOT/scripts/build.mjs" || fail "build.mjs must store tarball group 0"
 printf 'ok tarball owner flags\n'
