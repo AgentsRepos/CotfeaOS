@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build outputs
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# release artifacts (produced by CI / scripts/build.mjs)
+*.deb
+*.tar.gz
+SHA256SUMS
+packaging/**/build/
+
+# runtime / local data
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.db
+*.sqlite
+*.sqlite-journal
+init.lock
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

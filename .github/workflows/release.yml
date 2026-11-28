@@ -1,0 +1,248 @@
+name: release
+
+# 参照 AgentsRepos/mingle-cli：tag 触发 + matrix 双架构 + publish 汇总校验和。
+# on push tags v* 与 workflow_dispatch 两条入口；产出「两包 × 两架构」= 4 个 .deb
+# artifact（另各带 .tar.gz），publish 汇总 SHA256SUMS 与 release notes 后 gh release create。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布 tag（如 v0.1.0）；留空则用当前 ref'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  # Node 18/20/22 × amd64/arm64 = 6 份 .node（node-pty 非 N-API，ABI 随 Node 大版本变化）
+  pty:
+    name: node-pty ABI ${{ matrix.node }} / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        node: [18, 20, 22]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 安装原生编译工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential python3
+
+      - name: 编译并冒烟（校验 ABI 路径与 process.versions.modules 一致）
+        run: |
+          set -euo pipefail
+          NODE_MAJOR="${{ matrix.node }}"
+          ARCH="${{ matrix.arch }}"
+          ABI="$(node -p 'process.versions.modules')"
+          case "$NODE_MAJOR" in
+            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;;
+            *) echo "未覆盖的 Node 大版本: $NODE_MAJOR"; exit 1 ;;
+          esac
+          [ "$ABI" = "$EXPECTED" ] || { echo "process.versions.modules=$ABI != 预期 $EXPECTED"; exit 1; }
+          case "$(uname -m)" in
+            x86_64) HOST_ARCH=amd64 ;; aarch64) HOST_ARCH=arm64 ;; *) echo "未知机器架构"; exit 1 ;;
+          esac
+          [ "$HOST_ARCH" = "$ARCH" ] || { echo "runner 架构与 --arch 不符"; exit 1; }
+
+          mkdir -p .ci-pty && cd .ci-pty
+          npm init -y >/dev/null 2>&1
+          PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
+          [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
+          npm install "node-pty@${PTY_VER}" --no-audit --no-fund
+          PTY_PKG_DIR="$(pwd)/node_modules/node-pty"
+          PTY_NODE="$(find "$PTY_PKG_DIR" -type f -name pty.node | head -n 1 || true)"
+          [ -n "$PTY_NODE" ] || { echo "未产出 pty.node"; exit 1; }
+
+          node -e '
+            const pty = require(process.argv[1]);
+            const p = pty.spawn("bash", ["-c", "echo COTFEA_PTY_OK"], { name: "xterm-color", cols: 80, rows: 24 });
+            let out = "";
+            p.onData((d) => { out += d; });
+            p.onExit(({ exitCode }) => {
+              if (exitCode !== 0 || !out.includes("COTFEA_PTY_OK")) {
+                console.error("PTY 冒烟失败:", JSON.stringify({ exitCode, out })); process.exit(1);
+              }
+              console.log("node-pty.spawn(bash) 加载冒烟通过"); process.exit(0);
+            });
+            setTimeout(() => { console.error("PTY 冒烟超时"); process.exit(1); }, 10000);
+          ' "$PTY_PKG_DIR"
+
+          OUT_DIR="../build/pty/${ABI}-linux-${ARCH}"
+          mkdir -p "$OUT_DIR"
+          cp "$PTY_NODE" "$OUT_DIR/pty.node"
+          node -e '
+            const m = { exports: {} };
+            process.dlopen(m, process.argv[1]);
+            console.log("目标布局 dlopen 通过:", process.argv[1]);
+          ' "$OUT_DIR/pty.node"
+          test -s "$OUT_DIR/pty.node"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pty-${{ matrix.arch }}-${{ matrix.node }}
+          path: build/pty/
+          if-no-files-found: error
+
+  # 每 arch 出 2 个 .deb + 2 个 .tar.gz + 本 arch 的 SHA256SUMS
+  package:
+    name: 构建 release 产物 (${{ matrix.arch }})
+    needs: [pty]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 构建期 Node（不是目标机 Node；方案 A 不 vendor、不锁 22）
+          node-version: 20
+
+      - name: 系统依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential python3 dpkg-dev
+
+      - name: 由 tag 解析包版本
+        run: |
+          set -euo pipefail
+          TAG="${RELEASE_TAG}"
+          case "$TAG" in v*) ;; *) echo "RELEASE_TAG 必须以 v 开头: $TAG"; exit 1 ;; esac
+          echo "COTFEA_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pty-${{ matrix.arch }}-*
+          path: build/pty
+          merge-multiple: true
+
+      - name: 校验本架构 3 个 ABI 变体齐全
+        run: |
+          set -euo pipefail
+          for abi in 108 115 127; do
+            test -s "build/pty/${abi}-linux-${{ matrix.arch }}/pty.node" || { echo "缺 ABI $abi 变体"; exit 1; }
+          done
+
+      - name: build.mjs --arch（含 pnpm install + pnpm -r build）
+        run: |
+          corepack enable
+          pnpm -v
+          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22
+
+      - name: 产物自校验（SHA256SUMS / Depends / 布局 / 3 个 ABI 变体）
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(find dist -name '*.deb' | wc -l)" -eq 2
+          S="$(ls dist/cotfea-server_*_${{ matrix.arch }}.deb)"
+          C="$(ls dist/cotfea-client_*_${{ matrix.arch }}.deb)"
+          [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ]
+          [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ]
+          for abi in 108 115 127; do
+            dpkg-deb -c "$S" | grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node"
+          done
+          dpkg-deb -c "$S" | grep -q './etc/cotfea/config.json'
+          dpkg-deb --ctrl-tarfile "$S" | tar -xO ./conffiles | grep -qxF '/etc/cotfea/config.json'
+          dpkg-deb -c "$C" | grep -q './usr/lib/cotfea-client/serve.mjs'
+          echo "本架构产物自校验通过（1 个 server deb 内含 3 个 ABI 变体）"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  # 汇总两架构的 SHA256SUMS + notes，创建 GitHub Release
+  publish:
+    name: 汇总校验和并发布
+    needs: [package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+
+      - name: 汇总产物与 SHA256SUMS
+        run: |
+          set -euo pipefail
+          # 每个 artifact 落在 release/release-<arch>/ 子目录，先摊平到 release/
+          find release -mindepth 2 -type f \( -name '*.deb' -o -name '*.tar.gz' \) -exec mv -t release {} +
+          # 两架构各一份 SHA256SUMS，合并为总表（内容互不重叠）
+          cat release/release-*/SHA256SUMS > release/SHA256SUMS
+          (cd release && sha256sum -c SHA256SUMS)
+          test "$(find release -maxdepth 1 -name '*.deb' | wc -l)" -eq 4
+          test "$(find release -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 4
+          echo "4 个 .deb artifact（两包 × 两架构）+ 4 个 .tar.gz + SHA256SUMS 齐备"
+
+      - name: 生成 release notes
+        run: |
+          cat > release/RELEASE_NOTES.md <<EOF
+          # CotfeaOS ${RELEASE_TAG}
+
+          两个独立 deb × 两个架构（amd64 / arm64）：
+
+          - \`cotfea-server\`：Node API（仅 \`/api/*\`，默认仅监听 \`127.0.0.1:8081\`）+ systemd unit + \`/etc/cotfea/config.json\`(conffile) + \`/var/lib/cotfea\` + \`cotfea-service\` helper
+          - \`cotfea-client\`：\`/usr/share/cotfea-client\` 静态产物 + 自带轻静态服务 \`:8080\` + 自带 systemd unit
+
+          ## 运行时前提
+
+          - 目标系统 Debian 12+ / Ubuntu 22.04+，amd64 / arm64
+          - **Node.js >= 18 是外部环境依赖，deb 不打包 Node、不锁 22**（方案 A）
+          - Debian 12 官方源 Node 18.19.0 满足 \`>= 18\`；**Ubuntu 22.04 官方源仅 Node 12.22.9 不满足**，需先启用 NodeSource 安装 Node >= 18，或改用 Ubuntu 24.04。属运行时前提依赖，不计入「0 改配置」
+          - 登录 CotfeaOS = 获得该 server 宿主机的 shell（身份为非 root 系统账号 \`cotfea\`），请仅在可信网络使用
+
+          ## 安装顺序（重要）
+
+          1. \`dpkg -i\` 两个 deb（postinst 只 \`daemon-reload\`，**不自动 enable / start**）
+          2. **先在本机（127.0.0.1）完成首次 setup 建立管理员，再配置反向代理对外** —— server 默认仅回环，避免未初始化窗口期被外部 Origin 抢跑登记（裁决 21）
+          3. 手动 \`systemctl enable --now cotfea-server cotfea-client\`
+
+          ## node-pty ABI
+
+          每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22 三份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。
+
+          ## 校验
+
+          \`\`\`
+          sha256sum -c SHA256SUMS
+          \`\`\`
+          EOF
+
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            release/*.deb release/*.tar.gz release/SHA256SUMS \
+            --title "CotfeaOS $RELEASE_TAG" \
+            --notes-file release/RELEASE_NOTES.md

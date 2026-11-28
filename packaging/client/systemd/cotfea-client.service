@@ -1,0 +1,26 @@
+[Unit]
+Description=CotfeaOS client (static Web Desktop served on :8080)
+# Intentionally NOT enabled/started on install (postinst only daemon-reload).
+# The operator runs: systemctl enable --now cotfea-client.service
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=cotfea
+Group=cotfea
+WorkingDirectory=/usr/share/cotfea-client
+# systemd 硬性要求 ExecStart 首个 token 为绝对路径，但基线 §3.7 禁止硬编码
+# Node 路径。裁决 27：/usr/bin/env 是绝对路径，node 由 env 在默认 PATH 中解析
+# （Debian / Ubuntu 官方 nodejs 与 NodeSource 均提供 /usr/bin/node），两条兼顾。
+# server unit 走 helper 的 `exec node`，保持不变。
+ExecStart=/usr/bin/env node /usr/lib/cotfea-client/serve.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+# No ReadWritePaths: the static server is read-only by design.
+
+[Install]
+WantedBy=multi-user.target

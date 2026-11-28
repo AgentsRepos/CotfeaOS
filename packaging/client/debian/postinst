@@ -1,0 +1,25 @@
+#!/bin/sh
+# postinst for cotfea-client
+#
+# Policy (baseline v3.1 / AC-1): installation ONLY reloads systemd units.
+# It MUST NOT enable or start the service. The operator enables it explicitly.
+set -e
+
+case "$1" in
+    configure)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            # Tolerate failure in chroots/containers without a running systemd.
+            systemctl daemon-reload || true
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "cotfea-client postinst: unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

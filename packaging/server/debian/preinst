@@ -1,0 +1,31 @@
+#!/bin/sh
+# preinst for cotfea-server
+#
+# Both units run as the dedicated non-root system account "cotfea" (baseline
+# v3.1,裁决 11). Creating that account and the data directory it owns is a
+# prerequisite for the unit to be startable at all; it does NOT enable or
+# start anything. Idempotent so server/client can be installed in any order,
+# each one independently.
+set -e
+
+case "$1" in
+    install|upgrade)
+        if ! getent passwd cotfea >/dev/null 2>&1; then
+            adduser --system --group --no-create-home \
+                    --home /var/lib/cotfea \
+                    --gecos "CotfeaOS service account" \
+                    --shell /usr/sbin/nologin cotfea
+        fi
+        install -d -o cotfea -g cotfea -m 0750 /var/lib/cotfea
+        ;;
+    abort-upgrade)
+        ;;
+    *)
+        echo "cotfea-server preinst: unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

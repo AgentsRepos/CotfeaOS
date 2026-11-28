@@ -1,0 +1,127 @@
+version: '3'
+
+# CotfeaOS 根仓任务编排（Taskfile v3；不引入任何外部服务）。
+# 本机（Windows 开发环境）无法启动外部进程，这里只作入口定义，
+# 实际执行在 Linux / GitHub Actions（见 .github/workflows/ci.yml）。
+
+vars:
+  ARCH: '{{.ARCH | default "amd64"}}'
+  ABIS: '18,20,22'
+
+tasks:
+  default:
+    desc: 列出所有可用任务
+    cmds:
+      - task --list
+
+  install:
+    desc: corepack 启用 pnpm；有锁文件则冻结安装，骨架期无锁文件则生成
+    cmds:
+      - corepack enable
+      - pnpm -v
+      - |
+        set -eu
+        if [ -f pnpm-lock.yaml ]; then
+          pnpm install --frozen-lockfile
+        else
+          echo '骨架期：仓库未提交 pnpm-lock.yaml，本次以 --no-frozen-lockfile 安装并生成锁文件'
+          echo '请在首次 Linux / CI 构建后把生成的 pnpm-lock.yaml 提交回仓库'
+          pnpm install --no-frozen-lockfile
+        fi
+
+  lint:
+    desc: 三工程 lint（未定义 lint 脚本时跳过）
+    cmds:
+      - |
+        set -eu
+        if grep -qs '"lint"[[:space:]]*:' apps/*/package.json; then
+          pnpm -r lint
+        else
+          echo '三工程均未定义 lint 脚本，跳过（lint 工具本期未引入）'
+        fi
+
+  typecheck:
+    desc: 三工程 typecheck
+    cmds:
+      - pnpm -r typecheck
+
+  build:
+    desc: 构建 apps/server、apps/client、apps/terminal 三工程
+    cmds:
+      - task: install
+      - pnpm -r build
+
+  build:deb:
+    desc: 为 ARCH 产出 2 个 .deb + 2 个 .tar.gz + SHA256SUMS（每 arch 1 个 server deb 含 3 个 ABI 变体）
+    deps: [build]
+    cmds:
+      - node scripts/build.mjs --arch {{.ARCH}} --node-abis {{.ABIS}} --skip-install --skip-build
+
+  deb:
+    desc: build:deb 的别名
+    cmds:
+      - task: build:deb
+
+  pty:check:
+    desc: 检查 6 份预编译 node-pty .node 是否齐备（由 CI 编译，目标机不编译）
+    cmds:
+      - |
+        set -eu
+        for arch in amd64 arm64; do
+          for abi in 108 115 127; do
+            f="build/pty/${abi}-linux-${arch}/pty.node"
+            if [ ! -s "$f" ]; then
+              echo "缺 $f —— 请先从 CI 下载对应架构 / ABI 的预编译产物" >&2
+              exit 1
+            fi
+          done
+        done
+        echo '6 份 .node 齐备（Node 18/20/22 × amd64/arm64）'
+
+  verify:
+    desc: 打包契约静态校验（control / postinst / unit / helper / conffile）
+    cmds:
+      - |
+        set -eu
+        for pkg in server client; do
+          f="packaging/$pkg/debian/control"
+          grep -qxF 'Depends: nodejs (>= 18)' "$f" || { echo "$f Depends 不符"; exit 1; }
+          if grep -qE '^Depends:.*(cotfea-server|cotfea-client)' "$f"; then
+            echo "$f 两包不得互相 Depends"; exit 1
+          fi
+          grep -q 'systemctl daemon-reload' "packaging/$pkg/debian/postinst" || { echo "$pkg postinst 缺 daemon-reload"; exit 1; }
+          if grep -qE 'systemctl[[:space:]]+(enable|start)' "packaging/$pkg/debian/postinst"; then
+            echo "$pkg postinst 不得 enable / start"; exit 1
+          fi
+          grep -qxF 'set -e' "packaging/$pkg/debian/postinst" || { echo "$pkg postinst 缺 set -e"; exit 1; }
+          for kv in 'Type=simple' 'User=cotfea' 'Restart=on-failure' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true'; do
+            grep -qxF "$kv" "packaging/$pkg/systemd/cotfea-$pkg.service" || { echo "$pkg unit 缺 $kv"; exit 1; }
+          done
+        done
+        grep -qxF '/etc/cotfea/config.json' packaging/server/debian/conffiles
+        grep -qxF 'ReadWritePaths=/var/lib/cotfea' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'Environment=COTFEA_CONFIG=/etc/cotfea/config.json' packaging/server/systemd/cotfea-server.service
+        for c in run start stop restart status daemon-reload env; do
+          grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
+        done
+        echo '静态校验通过：Depends / postinst / 加固项 / helper 七子命令 / conffile'
+
+  clean:
+    desc: 清理构建产物（dist、各工程 dist、packaging staging、预编译 .node 暂存）
+    cmds:
+      - rm -rf dist build/pty packaging/server/build packaging/client/build .ci-pty apps/*/dist
+
+  release:local:
+    desc: 本地编排 lint / typecheck / 三工程 build / 双架构 deb / 汇总 SHA256SUMS
+    cmds:
+      - task: lint
+      - task: typecheck
+      - task: pty:check
+      - task: build
+      - node scripts/build.mjs --arch amd64 --node-abis {{.ABIS}} --skip-install --skip-build
+      - cp dist/SHA256SUMS dist/SHA256SUMS.amd64
+      - node scripts/build.mjs --arch arm64 --node-abis {{.ABIS}} --skip-install --skip-build
+      - cp dist/SHA256SUMS dist/SHA256SUMS.arm64
+      - cat dist/SHA256SUMS.amd64 dist/SHA256SUMS.arm64 > dist/SHA256SUMS
+      - (cd dist && sha256sum -c SHA256SUMS)
+      - echo '本地 release 产物齐备：4 个 .deb + 4 个 .tar.gz + SHA256SUMS'

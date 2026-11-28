@@ -1,0 +1,12 @@
+CotfeaOS
+Copyright 2026 FooTearth and CotfeaOS contributors
+
+This product is licensed under the MIT License; see the LICENSE file.
+
+CotfeaOS is a monorepo. Each sub-project under apps/ declares its own
+third-party dependencies and their respective licenses in its package.json.
+The .deb packages ship those dependencies' runtime artifacts; upstream license
+texts are preserved by the build (scripts/build.mjs) in each package's
+/usr/share/doc directory.
+
+This project is not affiliated with or endorsed by fnOS / 飞牛.

@@ -1,0 +1,35 @@
+#!/bin/sh
+# postrm for cotfea-server
+#
+# purge deliberately KEEPS the /var/lib/cotfea data directory (account DB,
+# sessions, token fingerprints, origins.json) and the "cotfea" system account
+# (requirements.md §9 #13 / AC-2), so a reinstall retains login state.
+# Only systemd leftovers and an empty /etc/cotfea are cleaned.
+set -e
+
+case "$1" in
+    purge)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl disable cotfea-server.service >/dev/null 2>&1 || true
+            systemctl daemon-reload || true
+        fi
+        # dpkg already removed the conffile on purge; rmdir only succeeds when
+        # the directory is empty, so user-created files are never deleted.
+        rmdir /etc/cotfea 2>/dev/null || true
+        echo "cotfea-server: /var/lib/cotfea (data) and the cotfea account were kept." >&2
+        echo "cotfea-server: remove them manually only when decommissioning this host." >&2
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+    *)
+        echo "cotfea-server postrm: unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,25 @@
+{
+  "id": "terminal",
+  "name": {
+    "en": "Terminal",
+    "zh-CN": "终端"
+  },
+  "version": "0.1.0",
+  "icon": "terminal",
+  "entry": "/apps/terminal/index.js",
+  "route": "/apps/terminal",
+  "apiNamespace": "terminal",
+  "backend": "/api/terminal/v1",
+  "permissions": ["terminal:rw"],
+  "status": "active",
+  "kind": "window",
+  "window": {
+    "defaultWidth": 820,
+    "defaultHeight": 520,
+    "defaultX": 140,
+    "defaultY": 96,
+    "maximizable": true,
+    "minimizable": true,
+    "singleton": false
+  }
+}

@@ -1,0 +1,22 @@
+#!/bin/sh
+# prerm for cotfea-server -- stop the unit before its files are removed.
+# Stopping is idempotent and never fails the removal in a container.
+set -e
+
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl stop cotfea-server.service || true
+        fi
+        ;;
+    failed-upgrade)
+        ;;
+    *)
+        echo "cotfea-server prerm: unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,21 @@
+Package: cotfea-server
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: FooTearth and CotfeaOS contributors
+Section: web
+Priority: optional
+Homepage: https://github.com/AgentsRepos/CotfeaOS
+Depends: nodejs (>= 18)
+Description: CotfeaOS server - Node API and terminal PTY/WS backend
+ CotfeaOS is an open-source Web Desktop / NAS management framework for Linux.
+ This package provides the Node.js API service (serving only /api/*), the
+ terminal PTY/WebSocket backend, the /etc/cotfea/config.json conffile, the
+ /var/lib/cotfea data directory, the cotfea-service helper and a systemd unit.
+ .
+ It ships prebuilt node-pty binaries for Node 18, 20 and 22 under
+ /usr/lib/cotfea-server/pty/<node_abi>-linux-<arch>/pty.node; the matching
+ variant is chosen at runtime via process.versions.modules, so nothing is
+ compiled on the target machine.
+ .
+ Node.js is an external runtime dependency (>= 18) and is NOT bundled.
+ This package does not depend on cotfea-client and can be installed alone.

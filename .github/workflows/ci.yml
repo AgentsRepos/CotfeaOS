@@ -1,0 +1,403 @@
+name: ci
+
+# 本机（Windows 开发环境）无法启动外部进程，构建 / 测试不能实跑；
+# 本 workflow 是唯一的实际验证入口，任一失败即阻断 release。
+# 方案 A：Node 为外部环境（>= 18），不 vendor、不锁 22；
+# node-pty 非 N-API（NAN），按 Node 18/20/22 × amd64/arm64 编译 6 份 .node。
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) 静态门禁 + lint / typecheck / build（架构无关，跑一次）
+  # ---------------------------------------------------------------------------
+  static-and-build:
+    name: 静态门禁 / lint / typecheck / build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 启用 corepack / pnpm
+        run: |
+          corepack enable
+          pnpm -v
+
+      - name: 安装依赖（有锁文件则冻结；骨架期无锁文件则生成）
+        run: |
+          set -euo pipefail
+          if [ -f pnpm-lock.yaml ]; then
+            pnpm install --frozen-lockfile
+          else
+            echo '骨架期：仓库未提交 pnpm-lock.yaml，本次以 --no-frozen-lockfile 安装并生成锁文件'
+            echo '请在首次 Linux / CI 构建后把生成的 pnpm-lock.yaml 提交回仓库，以恢复可复现的冻结安装'
+            pnpm install --no-frozen-lockfile
+          fi
+
+      - name: lint（三工程；本期未引入 lint 工具则跳过）
+        run: |
+          set -euo pipefail
+          if grep -qs '"lint"[[:space:]]*:' apps/*/package.json; then
+            pnpm -r lint
+          else
+            echo '三工程均未定义 lint 脚本，跳过（lint 工具本期未引入）'
+          fi
+
+      - name: typecheck（三工程）
+        run: pnpm -r typecheck
+
+      - name: build（server / client / terminal 三工程）
+        run: pnpm -r build
+
+      - name: 独立工程可单独构建（@cotfea/terminal）
+        run: pnpm --filter @cotfea/terminal build
+
+      - name: 打包契约静态门禁（control / unit / maintainer scripts / helper）
+        run: |
+          set -euo pipefail
+          # 两包 control：Depends 精确为 nodejs (>= 18)、不 vendor Node / 不锁 22、互不 Depends
+          for pkg in server client; do
+            f="packaging/$pkg/debian/control"
+            grep -qxF 'Depends: nodejs (>= 18)' "$f" || { echo "$f: Depends 不符"; exit 1; }
+            ! grep -qE '^Depends:.*(cotfea-server|cotfea-client)' "$f" || { echo "$f: 两包不得互相 Depends"; exit 1; }
+            ! grep -qiE 'nodejs@22|vendor.*node|node22|node-v22' "$f" || { echo "$f: 不得 vendor / 锁 22"; exit 1; }
+          done
+          grep -qxF '/etc/cotfea/config.json' packaging/server/debian/conffiles || { echo 'conffile 必须归 server 包'; exit 1; }
+
+          # postinst 两包只 daemon-reload，绝不 enable / start；所有脚本 set -e
+          for pkg in server client; do
+            f="packaging/$pkg/debian/postinst"
+            grep -q 'systemctl daemon-reload' "$f" || { echo "$f: 缺 daemon-reload"; exit 1; }
+            if grep -qE 'systemctl[[:space:]]+(enable|start)|--now' "$f"; then
+              echo "$f: postinst 不得 enable / start"; exit 1
+            fi
+            grep -qxF 'set -e' "$f" || { echo "$f: 缺 set -e"; exit 1; }
+            for s in preinst postinst prerm postrm; do
+              grep -qxF 'set -e' "packaging/$pkg/debian/$s" || { echo "$pkg/$s 缺 set -e"; exit 1; }
+              grep -q 'case "\$1" in' "packaging/$pkg/debian/$s" || { echo "$pkg/$s 缺 debhelper 风格 case"; exit 1; }
+            done
+          done
+
+          # purge 保留 /var/lib/cotfea 数据目录
+          ! grep -qE 'rm[[:space:]]+-[a-zA-Z]*[rf][a-zA-Z]*[[:space:]]+/var/lib/cotfea' packaging/server/debian/postrm \
+            || { echo 'purge 不得删除数据目录'; exit 1; }
+
+          # 两 unit 的加固项与 ExecStart
+          for u in packaging/server/systemd/cotfea-server.service packaging/client/systemd/cotfea-client.service; do
+            for kv in 'Type=simple' 'User=cotfea' 'Restart=on-failure' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true'; do
+              grep -qxF "$kv" "$u" || { echo "$u: 缺 $kv"; exit 1; }
+            done
+          done
+          grep -qxF 'ReadWritePaths=/var/lib/cotfea' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'Environment=COTFEA_CONFIG=/etc/cotfea/config.json' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'ExecStart=/usr/bin/cotfea-service run' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'ExecStart=/usr/bin/env node /usr/lib/cotfea-client/serve.mjs' packaging/client/systemd/cotfea-client.service
+
+          # helper 七子命令
+          for c in run start stop restart status daemon-reload env; do
+            grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
+          done
+
+          # 默认配置：server 仅回环（监听地址由 config 决定，不写进 unit）
+          node -e 'const c=require("./packaging/server/config.json"); if(c.host!=="127.0.0.1"||c.port!==8081||c.dataDir!=="/var/lib/cotfea"||c.terminal.shell!=="bash"){console.error(c);process.exit(1)}'
+          echo '打包契约静态门禁通过'
+
+  # ---------------------------------------------------------------------------
+  # 2) 原生模块编译矩阵：Node 18/20/22 × amd64/arm64 = 6 份 .node
+  #    每份产物按 node-gyp-build 约定落到 <abi>-linux-<arch>/pty.node
+  # ---------------------------------------------------------------------------
+  pty:
+    name: node-pty ABI ${{ matrix.node }} / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        node: [18, 20, 22]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 安装原生编译工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential python3
+
+      - name: 按当前 Node 大版本编译 node-pty 并做加载冒烟
+        run: |
+          set -euo pipefail
+          NODE_MAJOR="${{ matrix.node }}"
+          ARCH="${{ matrix.arch }}"
+          ABI="$(node -p 'process.versions.modules')"
+          case "$NODE_MAJOR" in
+            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;;
+            *) echo "未覆盖的 Node 大版本: $NODE_MAJOR"; exit 1 ;;
+          esac
+          [ "$ABI" = "$EXPECTED" ] || { echo "process.versions.modules=$ABI != 预期 $EXPECTED"; exit 1; }
+          case "$(uname -m)" in
+            x86_64) HOST_ARCH=amd64 ;; aarch64) HOST_ARCH=arm64 ;; *) echo "未知机器架构"; exit 1 ;;
+          esac
+          [ "$HOST_ARCH" = "$ARCH" ] || { echo "runner 架构($HOST_ARCH) 与 --arch($ARCH) 不符"; exit 1; }
+
+          # 只针对当前 Node ABI 编译 node-pty（其 install script 是 node-gyp rebuild）。
+          # 版本取自 apps/server 的依赖声明，保证与 server 侧加载的 API 一致；
+          # 不在目标机编译，编译产物随 deb 携带。
+          mkdir -p .ci-pty && cd .ci-pty
+          npm init -y >/dev/null 2>&1
+          PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
+          [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
+          echo "编译 node-pty@$PTY_VER  Node $(node -v)  ABI=$ABI  arch=$ARCH"
+          npm install "node-pty@${PTY_VER}" --no-audit --no-fund
+          PTY_PKG_DIR="$(pwd)/node_modules/node-pty"
+          PTY_NODE="$(find "$PTY_PKG_DIR" -type f -name pty.node | head -n 1 || true)"
+          [ -n "$PTY_NODE" ] || { echo "未产出 pty.node"; exit 1; }
+
+          # 加载冒烟：真正 spawn 一次 bash 并读回输出
+          node -e '
+            const pty = require(process.argv[1]);
+            const p = pty.spawn("bash", ["-c", "echo COTFEA_PTY_OK"], { name: "xterm-color", cols: 80, rows: 24 });
+            let out = "";
+            p.onData((d) => { out += d; });
+            p.onExit(({ exitCode }) => {
+              if (exitCode !== 0 || !out.includes("COTFEA_PTY_OK")) {
+                console.error("PTY 冒烟失败:", JSON.stringify({ exitCode, out })); process.exit(1);
+              }
+              console.log("node-pty.spawn(bash) 加载冒烟通过"); process.exit(0);
+            });
+            setTimeout(() => { console.error("PTY 冒烟超时"); process.exit(1); }, 10000);
+          ' "$PTY_PKG_DIR"
+
+          # 按运行时选择约定落盘：<abi>-linux-<arch>/pty.node
+          OUT_DIR="../build/pty/${ABI}-linux-${ARCH}"
+          mkdir -p "$OUT_DIR"
+          cp "$PTY_NODE" "$OUT_DIR/pty.node"
+          node -e '
+            const m = { exports: {} };
+            process.dlopen(m, process.argv[1]);
+            console.log("目标布局 dlopen 通过:", process.argv[1]);
+          ' "$OUT_DIR/pty.node"
+          test -s "$OUT_DIR/pty.node"
+          echo "产物: build/pty/${ABI}-linux-${ARCH}/pty.node"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pty-${{ matrix.arch }}-${{ matrix.node }}
+          path: build/pty/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 3) 打包 + dpkg 元数据/布局校验 + 干净 Debian 12 容器内安装与冒烟
+  # ---------------------------------------------------------------------------
+  package:
+    name: 打包 / 校验 / 冒烟 (${{ matrix.arch }})
+    needs: [static-and-build, pty]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 系统依赖（dpkg-deb / 原生工具链）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential python3 dpkg-dev
+
+      - name: 解析版本
+        run: |
+          V="$(node -p 'require("./package.json").version')"
+          echo "COTFEA_VERSION=$V" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pty-${{ matrix.arch }}-*
+          path: build/pty
+          merge-multiple: true
+
+      - name: 校验本架构 3 个 ABI 变体齐全（全矩阵共 6 份）
+        run: |
+          set -euo pipefail
+          for abi in 108 115 127; do
+            f="build/pty/${abi}-linux-${{ matrix.arch }}/pty.node"
+            test -s "$f" || { echo "缺 $f（CI 必须编译 18/20/22 三份）"; exit 1; }
+          done
+          find build/pty -name pty.node -printf '%p %s bytes\n'
+
+      - name: corepack / pnpm / build.mjs --arch（实际验证入口）
+        run: |
+          corepack enable
+          pnpm -v
+          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22
+
+      - name: SHA256SUMS 校验
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(find dist -name '*.deb' | wc -l)" -eq 2
+
+      - name: dpkg-deb -c / -f 校验两包布局与元数据
+        run: |
+          set -euo pipefail
+          S="$(ls dist/cotfea-server_*_${{ matrix.arch }}.deb)"
+          C="$(ls dist/cotfea-client_*_${{ matrix.arch }}.deb)"
+          dpkg-deb -c "$S"
+          dpkg-deb -c "$C"
+          [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ] || { echo 'server Depends 不符'; exit 1; }
+          [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ] || { echo 'client Depends 不符'; exit 1; }
+          for p in ./usr/bin/cotfea-service ./usr/lib/cotfea-server/server.mjs ./etc/cotfea/config.json \
+                   ./lib/systemd/system/cotfea-server.service ./var/lib/cotfea; do
+            dpkg-deb -c "$S" | grep -q "$p" || { echo "server 缺 $p"; exit 1; }
+          done
+          # 每 arch 1 个 server deb 内含 3 个 ABI 变体
+          for abi in 108 115 127; do
+            dpkg-deb -c "$S" | grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" \
+              || { echo "server 缺 ABI $abi 变体"; exit 1; }
+          done
+          for p in ./usr/lib/cotfea-client/serve.mjs ./usr/share/cotfea-client/ ./lib/systemd/system/cotfea-client.service; do
+            dpkg-deb -c "$C" | grep -q "$p" || { echo "client 缺 $p"; exit 1; }
+          done
+          dpkg-deb --ctrl-tarfile "$S" | tar -xO ./conffiles | grep -qxF '/etc/cotfea/config.json'
+          echo 'deb 布局与元数据校验通过'
+
+      - name: 容器内 dpkg -i + 启动 + curl / WS / purge 冒烟
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/cotfea-smoke.sh" <<'SMOKE'
+          #!/bin/bash
+          # 干净 Debian 12 目标机：系统 Node 18.19.0 满足 Depends: nodejs (>= 18)。
+          set -euo pipefail
+          ARCH="${1}"
+          VERSION="${2}"
+          SERVER_DEB="/artifacts/cotfea-server_${VERSION}_${ARCH}.deb"
+          CLIENT_DEB="/artifacts/cotfea-client_${VERSION}_${ARCH}.deb"
+
+          echo "== [1/8] 目标机运行时依赖 =="
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            nodejs curl ca-certificates adduser util-linux iproute2 procps
+          node -v
+          node -e 'const v=+process.versions.node.split(".")[0]; if(v<18){console.error("系统 Node < 18");process.exit(1)}'
+          echo "系统 Node ABI=$(node -p process.versions.modules)（须落在 108/115/127 之一）"
+
+          echo "== [2/8] 分别 dpkg -i 两包（互不 Depends，可独立安装）=="
+          dpkg -i "$CLIENT_DEB"
+          dpkg -i "$SERVER_DEB"
+          dpkg -s cotfea-server | grep -qxF 'Depends: nodejs (>= 18)'
+          dpkg -s cotfea-client  | grep -qxF 'Depends: nodejs (>= 18)'
+          # postinst 只 daemon-reload：装后两 unit 非 enabled / 非 running
+          test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-server.service
+          test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-client.service
+          dpkg-query -S /etc/cotfea/config.json | grep -q '^cotfea-server:'
+          for abi in 108 115 127; do
+            test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
+          done
+          echo "两 unit 非 enabled、conffile 归 server、3 个 ABI 变体齐全"
+
+          echo "== [3/8] 以 cotfea 身份按 unit 环境启动两服务 =="
+          runuser -u cotfea -- env COTFEA_CONFIG=/etc/cotfea/config.json NODE_ENV=production \
+            /usr/bin/cotfea-service run >/tmp/cotfea-server.log 2>&1 &
+          SERVER_PID=$!
+          runuser -u cotfea -- env COTFEA_CLIENT_ROOT=/usr/share/cotfea-client COTFEA_CLIENT_PORT=8080 \
+            /usr/bin/env node /usr/lib/cotfea-client/serve.mjs >/tmp/cotfea-client.log 2>&1 &
+          CLIENT_PID=$!
+          trap 'kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8081/api/_core/v1/meta >/dev/null 2>&1 && break; sleep 0.5; done
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8080/ >/dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8081/api/_core/v1/meta >/dev/null || { cat /tmp/cotfea-server.log; exit 1; }
+          curl -fsS http://127.0.0.1:8080/ >/dev/null || { cat /tmp/cotfea-client.log; exit 1; }
+
+          echo "== [4/8] server 默认仅监听 127.0.0.1:8081（由 config.json 决定）=="
+          ss -ltnp | grep -q '127.0.0.1:8081' || { echo '8081 未绑回环'; cat /tmp/cotfea-server.log; exit 1; }
+          ! ss -ltnp | grep -q '0.0.0.0:8081' || { echo '8081 不应绑 0.0.0.0'; exit 1; }
+          curl -fsS http://127.0.0.1:8080/ | grep -qi '<html'
+
+          echo "== [5/8] /meta 版本字段（架构预留；裁决 25 本期不做版本门禁）=="
+          META="$(curl -fsS http://127.0.0.1:8081/api/_core/v1/meta)"
+          echo "$META"
+          META_JSON="$META" node -e '
+            let j; try { j = JSON.parse(process.env.META_JSON); } catch (e) { console.error(process.env.META_JSON); process.exit(1); }
+            const b = (j && j.data) ? j.data : j;
+            if (!b.apiVersion || !b.minClientVersion) { console.error("缺 apiVersion / minClientVersion"); process.exit(1); }
+            console.log("apiVersion=" + b.apiVersion + " minClientVersion=" + b.minClientVersion);
+          '
+          # 裁决 25：本期不做版本门禁 —— client 不加版本请求头、server 不加
+          # 426 / 409 拒绝分支、CI 不加错配冒烟断言；版本字段仅作架构预留返回。
+          # 顺带验证未初始化期业务 API 被拦截（AC-3）。
+          CODE="$(curl -s -o /tmp/apps.json -w '%{http_code}' \
+            -H 'Origin: http://127.0.0.1:8080' \
+            http://127.0.0.1:8081/api/_core/v1/apps)"
+          [ "$CODE" != "200" ] || { echo '未初始化期业务 API 未拦截'; cat /tmp/apps.json; exit 1; }
+          echo "未初始化期 /apps -> $CODE（非 2xx，符合 AC-3）"
+
+          echo "== [6/8] 终端 WS 冒烟：无 token 不得获得可用 shell 会话 =="
+          node <<'WSNODE'
+          const net = require('net');
+          const s = net.connect(8081, '127.0.0.1', () => {
+            s.write([
+              'GET /api/terminal/v1/ws HTTP/1.1',
+              'Host: 127.0.0.1:8081',
+              'Upgrade: websocket',
+              'Connection: Upgrade',
+              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+              'Sec-WebSocket-Version: 13',
+              'Origin: http://127.0.0.1:8080',
+              '', ''
+            ].join('\r\n'));
+          });
+          let buf = '';
+          s.on('data', (d) => { buf += d.toString('utf8'); });
+          s.on('error', () => {});
+          setTimeout(() => {
+            s.destroy();
+            console.log((buf.split('\r\n\r\n')[0] || '(no response)').slice(0, 300));
+            // 基线：首帧认证失败即关闭、不创建 PTY、无 shell 输出；允许 101 或 4xx 握手。
+            if (/bash-|cotfea@|root@|COTFEA_|whoami/.test(buf)) {
+              console.error('未登录 WS 泄露 shell 输出'); process.exit(1);
+            }
+            console.log('WS 冒烟通过（首帧未认证，不创建 PTY）');
+          }, 2500);
+          WSNODE
+
+          echo "== [7/8] 运行时按 process.versions.modules 选 ABI 加载 .node =="
+          ABI="$(node -p process.versions.modules)"
+          node -e '
+            const m = { exports: {} };
+            process.dlopen(m, process.argv[1]);
+            console.log("ABI 目录加载通过:", process.argv[1]);
+          ' "/usr/lib/cotfea-server/pty/${ABI}-linux-${ARCH}/pty.node"
+
+          echo "== [8/8] purge 保留 /var/lib/cotfea 数据目录 =="
+          echo keep > /var/lib/cotfea/.ci-marker
+          kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true
+          dpkg -r cotfea-client cotfea-server
+          dpkg --purge cotfea-client cotfea-server
+          test -e /var/lib/cotfea/.ci-marker || { echo 'purge 删除了数据目录'; exit 1; }
+          echo 'purge 保留数据目录通过'
+          echo '容器内冒烟全部通过'
+          SMOKE
+          chmod +x "$RUNNER_TEMP/cotfea-smoke.sh"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/dist:/artifacts:ro" \
+            -v "$RUNNER_TEMP/cotfea-smoke.sh:/cotfea-smoke.sh:ro" \
+            debian:12 /cotfea-smoke.sh "$COTFEA_VERSION" "${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-dist-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
