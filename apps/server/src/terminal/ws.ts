@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import websocket from '@fastify/websocket';
+import type { Context } from 'hono';
+import type { UpgradeWebSocket, WSContext, WSEvents } from 'hono/ws';
 import type { Store } from '../db/store.js';
 import type { ServerConfig } from '../config.js';
 import { PATHS } from '../config.js';
 import { tokenFingerprint } from '../db/crypto.js';
+import type { ApiApp } from '../http.js';
 
 // ---------------------------------------------------------------------------
 // node-pty ABI resolution (decision 23)
@@ -73,7 +74,9 @@ export function resolvePtyAddon(): string {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal WebSocket surface (avoids depending on @types/ws directly)
+// Minimal WebSocket surface.
+// Hono's WSContext covers send/close. ping/pong/terminate live on the Node
+// `ws` socket exposed as `WSContext.raw` (the documented Node path).
 // ---------------------------------------------------------------------------
 const OPEN_STATE = 1; // ws.WebSocket.OPEN
 
@@ -81,23 +84,31 @@ interface WsSocket {
   readonly readyState: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
-  terminate(): void;
-  ping(): void;
-  on(event: string, listener: (...args: unknown[]) => void): void;
 }
 
-/** @fastify/websocket v8 hands a SocketStream; other versions hand the socket. */
-function unwrapSocket(connection: unknown): WsSocket {
-  if (connection && typeof connection === 'object' && 'socket' in connection) {
-    return (connection as { socket: WsSocket }).socket;
+/** The Node `ws` methods the Web standard WSContext does not expose. */
+interface RawNodeSocket {
+  ping(): void;
+  terminate(): void;
+  on(event: 'pong', listener: () => void): void;
+}
+
+function rawNodeSocket(ws: WSContext): RawNodeSocket | undefined {
+  const raw = ws.raw as Partial<RawNodeSocket> | undefined;
+  if (!raw || typeof raw.ping !== 'function' || typeof raw.terminate !== 'function' || typeof raw.on !== 'function') {
+    return undefined;
   }
-  return connection as WsSocket;
+  return raw as RawNodeSocket;
 }
 
 function parseFrame(raw: unknown): Record<string, unknown> | null {
   let text: string;
   if (typeof raw === 'string') {
     text = raw;
+  } else if (raw instanceof ArrayBuffer) {
+    text = Buffer.from(raw).toString('utf8');
+  } else if (ArrayBuffer.isView(raw)) {
+    text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
   } else if (Buffer.isBuffer(raw)) {
     text = raw.toString('utf8');
   } else if (Array.isArray(raw)) {
@@ -202,26 +213,16 @@ function spawnPty(
 // not an idle timeout, not a grace period and not a fallback reaper thread.
 const PING_INTERVAL_MS = 15_000;
 
-function handleTerminalConnection(
-  connection: unknown,
-  request: FastifyRequest,
-  store: Store,
-  config: ServerConfig,
-): void {
-  const socket = unwrapSocket(connection);
-
-  // Defense in depth for the WS Upgrade (the CORS hook already rejects other
-  // origins). No credentials are read from the URL or query.
-  const rawOrigin = request.headers.origin;
-  const origin = typeof rawOrigin === 'string' ? rawOrigin : undefined;
-  if (!store.isOriginAllowed(origin) || !store.isInitialized()) {
-    socket.close(1008, 'not allowed');
-    return;
-  }
+function terminalEvents(c: Context, store: Store, config: ServerConfig): WSEvents {
+  // Defense in depth for the WS Upgrade (CORS already rejects other origins
+  // without touching response headers). No credentials are read from the URL.
+  const rawOrigin = c.req.header('origin');
+  const origin = typeof rawOrigin === 'string' && rawOrigin.length > 0 ? rawOrigin : undefined;
 
   let authenticated = false;
   let session: PtySession | null = null;
   let closed = false;
+  let rejected = false;
   let alive = true;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
 
@@ -235,124 +236,154 @@ function handleTerminalConnection(
     session = null;
   };
 
-  socket.on('close', cleanup);
-  socket.on('error', cleanup);
-
-  // ping/pong tells us whether the link is still alive. A missed pong is
-  // treated exactly like a window close: immediate process-group kill.
-  socket.on('pong', () => {
-    alive = true;
-  });
-  heartbeat = setInterval(() => {
-    if (!alive) {
-      cleanup();
-      try {
-        socket.terminate();
-      } catch {
-        // best effort
-      }
-      return;
-    }
-    alive = false;
-    try {
-      socket.ping();
-    } catch {
-      cleanup();
-    }
-  }, PING_INTERVAL_MS);
-
-  socket.on('message', (raw: unknown) => {
-    if (closed) return;
-
-    if (!authenticated) {
-      // FIRST-FRAME AUTHENTICATION (decision 20 / AC-19):
-      //   { type:"auth", token, serverId?, cols?, rows? }
-      // `serverId` is a client-side keying / architecture reservation for
-      // multiple servers: this build connects to exactly one server, so it is
-      // NOT used to route, and no remote address is hardcoded here. The only
-      // credential is the token in this frame; auth compares its fingerprint.
-      const frame = parseFrame(raw);
-      const token = frame && typeof frame.token === 'string' ? frame.token : '';
-      if (
-        frame === null ||
-        frame.type !== 'auth' ||
-        token.length === 0 ||
-        store.resolveToken(tokenFingerprint(token)) === undefined
-      ) {
-        // No PTY created, no shell output ever emitted, no error frame with
-        // data: just close the socket.
-        cleanup();
-        socket.close(1008, 'authentication failed');
+  return {
+    onOpen(_evt, ws) {
+      if (!store.isOriginAllowed(origin) || !store.isInitialized()) {
+        rejected = true;
+        try {
+          ws.close(1008, 'not allowed');
+        } catch {
+          // best effort
+        }
         return;
       }
 
-      authenticated = true;
-      const cols = clampInt(frame.cols, 1, 500, 80);
-      const rows = clampInt(frame.rows, 1, 200, 24);
-      // Architecture reservation: the client keys its connection/credential
-      // store by serverId. This build connects to exactly one server, so the
-      // value is only echoed back — never used to route, select a store or
-      // hardcode a remote address.
-      const serverId = typeof frame.serverId === 'string' ? frame.serverId : undefined;
-
-      try {
-        resolvePtyAddon();
-      } catch (err) {
-        // Explicit error for a Node version outside the compiled ABI matrix;
-        // still no PTY and no shell output.
-        socket.send(JSON.stringify({ type: 'error', message: (err as Error).message }));
-        cleanup();
-        socket.close(1011, 'pty unavailable');
+      // ping/pong tells us whether the link is still alive. A missed pong is
+      // treated exactly like a window close: immediate process-group kill.
+      // These methods exist on the Node `ws` socket, not on WSContext.
+      const raw = rawNodeSocket(ws);
+      if (!raw) {
+        rejected = true;
+        try {
+          ws.close(1011, 'pty unavailable');
+        } catch {
+          // best effort
+        }
         return;
       }
-
-      void ensurePty()
-        .then((pty) => {
-          if (closed) return;
-          session = spawnPty(pty, config, cols, rows, socket);
-          if (socket.readyState === OPEN_STATE) {
-            socket.send(JSON.stringify({ type: 'ready', serverId: serverId ?? null }));
-          }
-        })
-        .catch((err: unknown) => {
-          socket.send(JSON.stringify({ type: 'error', message: (err as Error).message }));
+      raw.on('pong', () => {
+        alive = true;
+      });
+      heartbeat = setInterval(() => {
+        if (closed) return;
+        if (!alive) {
           cleanup();
-          socket.close(1011, 'pty unavailable');
-        });
-      return;
-    }
+          try {
+            raw.terminate();
+          } catch {
+            // best effort
+          }
+          return;
+        }
+        alive = false;
+        try {
+          raw.ping();
+        } catch {
+          cleanup();
+        }
+      }, PING_INTERVAL_MS);
+      // The HTTP server keeps the process alive. An interval must not.
+      heartbeat.unref();
+    },
 
-    // Authenticated frames: terminal input / resize. Frames arriving before
-    // the asynchronous spawn completes are ignored (no PTY exists yet).
-    const frame = parseFrame(raw);
-    if (!frame || !session) return;
-    if (frame.type === 'input' && typeof frame.data === 'string') {
-      session.write(frame.data);
-    } else if (frame.type === 'resize') {
-      session.resize(clampInt(frame.cols, 1, 500, 80), clampInt(frame.rows, 1, 200, 24));
-    }
-  });
+    onClose() {
+      cleanup();
+    },
+
+    onError() {
+      cleanup();
+    },
+
+    onMessage(evt, ws) {
+      if (closed || rejected) return;
+
+      if (!authenticated) {
+        // FIRST-FRAME AUTHENTICATION (decision 20 / AC-19):
+        //   { type:"auth", token, serverId?, cols?, rows? }
+        // `serverId` is a client-side keying / architecture reservation for
+        // multiple servers: this build connects to exactly one server, so it is
+        // NOT used to route, and no remote address is hardcoded here. The only
+        // credential is the token in this frame; auth compares its fingerprint.
+        const frame = parseFrame(evt.data);
+        const token = frame && typeof frame.token === 'string' ? frame.token : '';
+        if (
+          frame === null ||
+          frame.type !== 'auth' ||
+          token.length === 0 ||
+          store.resolveToken(tokenFingerprint(token)) === undefined
+        ) {
+          // No PTY created, no shell output ever emitted, no error frame with
+          // data: just close the socket.
+          cleanup();
+          ws.close(1008, 'authentication failed');
+          return;
+        }
+
+        authenticated = true;
+        const cols = clampInt(frame.cols, 1, 500, 80);
+        const rows = clampInt(frame.rows, 1, 200, 24);
+        // Architecture reservation: the client keys its connection/credential
+        // store by serverId. This build connects to exactly one server, so the
+        // value is only echoed back — never used to route, select a store or
+        // hardcode a remote address.
+        const serverId = typeof frame.serverId === 'string' ? frame.serverId : undefined;
+
+        try {
+          resolvePtyAddon();
+        } catch (err) {
+          // Explicit error for a Node version outside the compiled ABI matrix;
+          // still no PTY and no shell output.
+          ws.send(JSON.stringify({ type: 'error', message: (err as Error).message }));
+          cleanup();
+          ws.close(1011, 'pty unavailable');
+          return;
+        }
+
+        void ensurePty()
+          .then((pty) => {
+            if (closed) return;
+            session = spawnPty(pty, config, cols, rows, ws);
+            if (ws.readyState === OPEN_STATE) {
+              ws.send(JSON.stringify({ type: 'ready', serverId: serverId ?? null }));
+            }
+          })
+          .catch((err: unknown) => {
+            ws.send(JSON.stringify({ type: 'error', message: (err as Error).message }));
+            cleanup();
+            ws.close(1011, 'pty unavailable');
+          });
+        return;
+      }
+
+      // Authenticated frames: terminal input / resize. Frames arriving before
+      // the asynchronous spawn completes are ignored (no PTY exists yet).
+      const frame = parseFrame(evt.data);
+      if (!frame || !session) return;
+      if (frame.type === 'input' && typeof frame.data === 'string') {
+        session.write(frame.data);
+      } else if (frame.type === 'resize') {
+        session.resize(clampInt(frame.cols, 1, 500, 80), clampInt(frame.rows, 1, 200, 24));
+      }
+    },
+  };
 }
 
 /**
  * WS endpoint /api/terminal/v1/ws — NO credentials in URL/query, NO one-time
  * ticket, NO /api/terminal/v1/session endpoint (decision 20).
+ *
+ * `upgradeWebSocket` comes from `@hono/node-ws` (`ws` under the hood). The
+ * Node server calls `injectWebSocket` when it starts listening; unit tests
+ * that only use `app.request()` never open a socket.
  */
 export function registerTerminalWs(
-  app: FastifyInstance,
+  app: ApiApp,
+  upgradeWebSocket: UpgradeWebSocket,
   store: Store,
   config: ServerConfig,
 ): void {
-  // Registered (not awaited) so Fastify's boot order still applies: the
-  // websocket plugin installs its onRoute hook before the WS route is added.
-  app.register(websocket);
-  app.register(async (instance) => {
-    // Rest args keep this compatible with both the v8 SocketStream handler
-    // signature and newer versions that hand the WebSocket directly.
-    instance.get(PATHS.terminalWs, { websocket: true }, (...args: unknown[]) => {
-      const connection = args[0];
-      const request = args[1] as FastifyRequest;
-      handleTerminalConnection(connection, request, store, config);
-    });
-  });
+  app.get(
+    PATHS.terminalWs,
+    upgradeWebSocket((c) => terminalEvents(c, store, config)),
+  );
 }

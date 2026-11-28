@@ -21,6 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          # Build toolchain only. Vite 8 needs Node 20.19+ or 22.12+.
+          # The packaged runtime stays Depends: nodejs (>= 18); this does not pin it.
+          node-version: 22
+
       - name: 启用 corepack / pnpm
         run: |
           corepack enable
@@ -48,6 +54,9 @@ jobs:
 
       - name: typecheck（三工程）
         run: pnpm -r typecheck
+
+      - name: server 单测（Hono HTTP + WebSocket 握手；不加载 node-pty）
+        run: pnpm --filter @cotfea/server test
 
       - name: build（server / client / terminal 三工程）
         run: pnpm -r build
@@ -242,6 +251,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Build toolchain only. Vite 8 needs Node 20.19+ or 22.12+.
+          # Debian 12 smoke still runs the debs on the image's Node 18.
+          node-version: 22
 
       - name: 系统依赖（dpkg-deb / 原生工具链）
         run: |

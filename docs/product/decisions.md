@@ -123,10 +123,10 @@ Node 22），该默认已由本次质疑推翻，改为待拍板项。**
 
 | 领域 | 选择 | 被否决备选 | 否决理由 |
 |---|---|---|---|
-| 后端框架 | Fastify 4（TS） | NestJS / Express / 原生 http | NestJS DI + 装饰器全家桶体积大、启动慢；Express 缺内建校验、WS 需另堆；原生 http 需自造 body / cookie / 静态托管，安全易漏 |
-| 前端框架 | Vue3 + TS + Vite | React / Svelte | 团队已定 Vue；SFC 更适合桌面壳组件化，避免双栈 |
+| 后端框架 | Hono on Node（TS）：`hono` + `@hono/node-server` 1.x + `@hono/node-ws`（底层 `ws`）。**上一选型是 Fastify 4** | NestJS / Express / 原生 http | 2026-11-28 由 Fastify 4 换为 Hono，HTTP 行为与冻结约束不变（只出 `/api/*`、默认 `127.0.0.1:8081`、esbuild 单文件 `dist/server.mjs`）。不用 `@hono/node-server` 2.x：该大版本要求 Node ≥ 20，与「Node 外部环境、`Depends: nodejs (>= 18)`、不锁 22」冲突；1.x 仍支持 Node 18.14.1+，WebSocket 走 Hono 文档中的 Node 路径 `@hono/node-ws`。升级握手期间 CORS 不改响应头，避免与 `upgradeWebSocket` 冲突。NestJS / Express / 原生 http 的原否决理由不变 |
+| 前端框架 | Vue3 + TS + Vite 8（Rolldown + Oxc）。**上一选型是 Vite 6** | React / Svelte | 团队已定 Vue；SFC 更适合桌面壳组件化，避免双栈。2026-11-28 工具链升到官方 Vite 8，不改用 Rsbuild 或其他并行工具链；终端仍是 client 运行时动态加载的自包含 bundle |
 | 窗口状态层 | 框架层自研 WindowManager + Pinia（变更 12 起统一实现拖拽 / 层级 / 焦点 / 任务栏恢复） | 第三方窗口库（vue-winbox / GoldenLayout）/ 组件自管窗口 | 第三方库体积大、样式与桌面壳耦合、窗口状态主权外泄；组件自管则层级 / 焦点 / 最小化恢复无法跨应用统一。**变更 12 后这些能力由框架层交付，但主权仍不下放给组件** |
-| 构建 | Vite 出静态；esbuild 把后端 bundle 成单 `dist/server.mjs`（附同内容 `dist/index.mjs` 别名，兼容 `scripts/build.mjs` 候选列表） | Webpack / tsc 直出 | Webpack 配置重、慢；tsc 不 bundle 需带整棵 node_modules、冷启 require 链长 |
+| 构建 | Vite 8（Rolldown + Oxc）出静态；esbuild 把后端 bundle 成单 `dist/server.mjs`（附同内容 `dist/index.mjs` 别名，兼容 `scripts/build.mjs` 候选列表）。**上一选型前端是 Vite 6** | Webpack / tsc 直出 | Webpack 配置重、慢；tsc 不 bundle 需带整棵 node_modules、冷启 require 链长。Vite 8 只替换前端构建器（Rolldown 打包、Oxc 转换/压缩）；后端仍是 esbuild，不把 Node 打进 deb |
 | 会话方案（变更后） | Bearer token + 开箱即用来源校验 | HttpOnly Cookie + SameSite=Strict（旧）/ client 侧 BFF 转发 / CORS 白名单默认全拒 | 前后端分离且 client 后续要多 server，Cookie 跨站不成立；BFF 使 client 变重、多 server 路由复杂；**「默认全拒 + 需显式配置」违背变更 8-7 开箱即用** |
 | WS 鉴权 | 建连后**首帧认证消息** | token 放 WS query / 一次性 ticket | 「token 不进 URL」是硬约束；ticket 增加服务端状态与吊销复杂度 |
 | 密码哈希 | `node:crypto.scryptSync`（随机 salt + timingSafeEqual） | argon2 / bcrypt / MD5 | argon2、bcrypt 需原生编译或纯 JS 慢实现；MD5 / 明文禁止；scrypt 零依赖、内存硬、内置 |

@@ -118,7 +118,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
 
 - **client**：`apps/terminal` 的 xterm.js 窗口，`backend` 指向 `/api/terminal/v1`；
   输入 / 输出 / resize 经 WS 帧。
-- **server**：`node-pty` + Fastify WebSocket；固定 `bash`（`config.json: terminal.shell` 可改）；
+- **server**：`node-pty` + Hono Node WebSocket（`@hono/node-ws` / `ws`；上一选型为 Fastify WebSocket）；固定 `bash`（`config.json: terminal.shell` 可改）；
   shell 身份 = 非 root `cotfea`，无账号映射 / sudo / 沙箱。
 - **鉴权（裁决 20）**：WS 建连后**首帧认证消息**携带 token → 校验通过才 `spawn`；
   失败即关闭 WS、**不创建 PTY、无 shell 输出**。token 不进 URL / query / 日志。

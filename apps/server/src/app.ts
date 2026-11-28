@@ -1,6 +1,11 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import { serve, type ServerType } from '@hono/node-server';
+import { createNodeWebSocket } from '@hono/node-ws';
+import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { AddressInfo } from 'node:net';
 import type { ServerConfig } from './config.js';
 import { Store } from './db/store.js';
+import type { AppEnv } from './http.js';
 import { registerCors } from './plugins/cors.js';
 import { registerAuth } from './plugins/auth.js';
 import { registerSetupRoutes } from './routes/setup.js';
@@ -8,35 +13,56 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerMetaRoutes } from './routes/meta.js';
 import { registerAppsRoutes } from './routes/apps.js';
 import { registerTerminalWs } from './terminal/ws.js';
-import { ApiError, fail, sendFail } from './schemas/index.js';
+import { ApiError, fail } from './schemas/index.js';
 
-/** Build the API-only Fastify instance. No static front end is served. */
-export async function buildApp(config: ServerConfig): Promise<FastifyInstance> {
-  // Logger disabled: request headers (Authorization) and tokens are never logged.
-  const app = Fastify({ logger: false });
+export interface ListenInfo {
+  port: number;
+}
+
+/**
+ * The built app. HTTP is exercised with the standard `request()` (no listen).
+ * `listen()` binds the Node adapter and attaches the `ws` upgrade listener.
+ */
+export interface CotfeaApp {
+  request: Hono<AppEnv>['request'];
+  fetch: Hono<AppEnv>['fetch'];
+  listen(host: string, port: number): Promise<ListenInfo>;
+  close(): Promise<void>;
+}
+
+function errorStatus(err: unknown): { body: ReturnType<typeof fail>; status: ContentfulStatusCode } {
+  if (err instanceof ApiError) {
+    return { body: fail(err.code, err.message), status: err.status as ContentfulStatusCode };
+  }
+  // Body parsers surface a 400 for malformed JSON. Anything else is generic
+  // and is not logged: the message may contain a request body or a token.
+  if ((err as { status?: number }).status === 400) {
+    return { body: fail('INVALID_BODY'), status: 400 };
+  }
+  return { body: fail('INTERNAL_ERROR'), status: 500 };
+}
+
+/** Build the API-only Hono app. No static front end is served. */
+export async function buildApp(config: ServerConfig): Promise<CotfeaApp> {
+  const app = new Hono<AppEnv>();
   const store = new Store(config.dataDir);
+  // Created before routes so the upgrade middleware and the listener share
+  // this app instance. The WebSocketServer uses `{ noServer: true }`; nothing
+  // listens until `listen()` calls `injectWebSocket`.
+  const { injectWebSocket, upgradeWebSocket, wss } = createNodeWebSocket({ app });
 
-  // Every error is rendered through the unified {ok:false,error:{code,message}}
-  // envelope with the matching status code.
-  app.setErrorHandler((err, _request, reply) => {
-    if (err instanceof ApiError) {
-      sendFail(reply, err.code, err.message);
-      return;
-    }
-    // Fastify body parse / validation errors already carry statusCode 400.
-    if ((err as { statusCode?: number }).statusCode === 400) {
-      sendFail(reply, 'INVALID_BODY');
-      return;
-    }
-    sendFail(reply, 'INTERNAL_ERROR');
+  app.onError((err, c) => {
+    const rendered = errorStatus(err);
+    return c.json(rendered.body, rendered.status);
   });
 
-  app.setNotFoundHandler((_request, reply) => {
+  app.notFound((c) => {
     // This server exposes /api/* only; it does not host client assets.
-    reply.code(404).send(fail('NOT_FOUND'));
+    return c.json(fail('NOT_FOUND'), 404);
   });
 
   // Hook order matters: CORS short-circuits OPTIONS, then the auth gate.
+  // CORS deliberately does not mutate headers on a WebSocket upgrade.
   registerCors(app, store);
   registerAuth(app, store);
 
@@ -45,13 +71,61 @@ export async function buildApp(config: ServerConfig): Promise<FastifyInstance> {
   registerMetaRoutes(app, config);
   registerAppsRoutes(app);
 
-  // Explicit OPTIONS fallback so preflight never degrades into a 404; all
-  // preflight headers are attached by the CORS hook above.
-  app.options('/*', async (_request, reply) => {
-    reply.code(204).send();
-  });
+  registerTerminalWs(app, upgradeWebSocket, store, config);
 
-  registerTerminalWs(app, store, config);
+  let server: ServerType | undefined;
+  let closed: Promise<void> | undefined;
 
-  return app;
+  return {
+    request: (input, init, env) => app.request(input, init, env),
+    fetch: (request, env, executionCtx) => app.fetch(request, env, executionCtx),
+    listen(host, port) {
+      return new Promise<ListenInfo>((resolve, reject) => {
+        let settled = false;
+        const httpServer = serve(
+          {
+            fetch: app.fetch,
+            hostname: host,
+            port,
+          },
+          (info: AddressInfo) => {
+            if (settled) return;
+            settled = true;
+            const bound = info && typeof info === 'object' && 'port' in info ? info.port : port;
+            resolve({ port: bound });
+          },
+        );
+        server = httpServer;
+        // Must run before any upgrade arrives. Header-mutating middleware is
+        // skipped for Upgrade: websocket so this listener can still match the
+        // connection symbol `@hono/node-ws` stashes on `c.env`.
+        injectWebSocket(httpServer);
+        httpServer.once('error', (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        });
+      });
+    },
+    close() {
+      if (closed) return closed;
+      closed = (async () => {
+        await new Promise<void>((resolve) => {
+          wss.close(() => resolve());
+        });
+        const httpServer = server;
+        if (!httpServer) return;
+        await new Promise<void>((resolve, reject) => {
+          httpServer.close((err) => {
+            if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
+              reject(err);
+              return;
+            }
+            resolve();
+          });
+        });
+      })();
+      return closed;
+    },
+  };
 }
