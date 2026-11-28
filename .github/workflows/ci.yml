@@ -288,19 +288,26 @@ jobs:
           dpkg-deb -c "$C"
           [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ] || { echo 'server Depends 不符'; exit 1; }
           [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ] || { echo 'client Depends 不符'; exit 1; }
+          # grep -q 在 pipefail 下会让 dpkg-deb/tar 收到 SIGPIPE（exit 2，
+          # "stdout: write error"），流水线被当成失败，即使匹配已经找到。
+          # 先把清单落到文件再 grep。
+          dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
+          dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
           for p in ./usr/bin/cotfea-service ./usr/lib/cotfea-server/server.mjs ./etc/cotfea/config.json \
                    ./lib/systemd/system/cotfea-server.service ./var/lib/cotfea; do
-            dpkg-deb -c "$S" | grep -q "$p" || { echo "server 缺 $p"; exit 1; }
+            grep -q "$p" "$RUNNER_TEMP/server.list" || { echo "server 缺 $p"; exit 1; }
           done
           # 每 arch 1 个 server deb 内含 3 个 ABI 变体
           for abi in 108 115 127; do
-            dpkg-deb -c "$S" | grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" \
+            grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list" \
               || { echo "server 缺 ABI $abi 变体"; exit 1; }
           done
           for p in ./usr/lib/cotfea-client/serve.mjs ./usr/share/cotfea-client/ ./lib/systemd/system/cotfea-client.service; do
-            dpkg-deb -c "$C" | grep -q "$p" || { echo "client 缺 $p"; exit 1; }
+            grep -q "$p" "$RUNNER_TEMP/client.list" || { echo "client 缺 $p"; exit 1; }
           done
-          dpkg-deb --ctrl-tarfile "$S" | tar -xO ./conffiles | grep -qxF '/etc/cotfea/config.json'
+          dpkg-deb --ctrl-tarfile "$S" > "$RUNNER_TEMP/server.ctrl.tar"
+          tar -xO -f "$RUNNER_TEMP/server.ctrl.tar" ./conffiles > "$RUNNER_TEMP/conffiles"
+          grep -qxF '/etc/cotfea/config.json' "$RUNNER_TEMP/conffiles"
           echo 'deb 布局与元数据校验通过'
 
       - name: 容器内 dpkg -i + 启动 + curl / WS / purge 冒烟
@@ -332,12 +339,17 @@ jobs:
           echo "== [2/8] 分别 dpkg -i 两包（互不 Depends，可独立安装）=="
           dpkg -i "$CLIENT_DEB"
           dpkg -i "$SERVER_DEB"
-          dpkg -s cotfea-server | grep -qxF 'Depends: nodejs (>= 18)'
-          dpkg -s cotfea-client  | grep -qxF 'Depends: nodejs (>= 18)'
+          # 不要 `cmd | grep -q`：pipefail 下 grep 提前退出会让上游收到 SIGPIPE，
+          # 匹配成功也被当成失败。先落盘再 grep。
+          dpkg -s cotfea-server > /tmp/cotfea-server.status
+          dpkg -s cotfea-client > /tmp/cotfea-client.status
+          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-server.status
+          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-client.status
           # postinst 只 daemon-reload：装后两 unit 非 enabled / 非 running
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-server.service
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-client.service
-          dpkg-query -S /etc/cotfea/config.json | grep -q '^cotfea-server:'
+          dpkg-query -S /etc/cotfea/config.json > /tmp/conffile.owner
+          grep -q '^cotfea-server:' /tmp/conffile.owner
           for abi in 108 115 127; do
             test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
           done
@@ -357,9 +369,11 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ >/dev/null || { cat /tmp/cotfea-client.log; exit 1; }
 
           echo "== [4/8] server 默认仅监听 127.0.0.1:8081（由 config.json 决定）=="
-          ss -ltnp | grep -q '127.0.0.1:8081' || { echo '8081 未绑回环'; cat /tmp/cotfea-server.log; exit 1; }
-          ! ss -ltnp | grep -q '0.0.0.0:8081' || { echo '8081 不应绑 0.0.0.0'; exit 1; }
-          curl -fsS http://127.0.0.1:8080/ | grep -qi '<html'
+          ss -ltnp > /tmp/ss.txt
+          grep -q '127.0.0.1:8081' /tmp/ss.txt || { echo '8081 未绑回环'; cat /tmp/ss.txt /tmp/cotfea-server.log; exit 1; }
+          if grep -q '0.0.0.0:8081' /tmp/ss.txt; then echo '8081 不应绑 0.0.0.0'; cat /tmp/ss.txt; exit 1; fi
+          curl -fsS http://127.0.0.1:8080/ > /tmp/index.html
+          grep -qi '<html' /tmp/index.html
 
           echo "== [5/8] /meta 版本字段（架构预留；裁决 25 本期不做版本门禁）=="
           META="$(curl -fsS http://127.0.0.1:8081/api/_core/v1/meta)"
