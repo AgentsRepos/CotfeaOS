@@ -63,8 +63,8 @@ and administered entirely from a browser.
 
 | Layer | Choice |
 |---|---|
-| Server | Node.js (external system dependency, `>= 18`) + Fastify (TypeScript) |
-| Client | Vue3 + TypeScript + Vite + Pinia |
+| Server | Node.js (external system dependency, `>= 18`) + Hono on Node (TypeScript). Previous selection: Fastify 4 |
+| Client | Vue3 + TypeScript + Vite 8 (Rolldown + Oxc) + Pinia. Previous selection: Vite 6 |
 | Storage | Plain-JSON account store (atomic `writeFile` + `rename`, `init.lock`) — no SQLite |
 | Terminal | `node-pty` + WebSocket |
 | Toolchain | pnpm 10 + corepack, esbuild, `dpkg-deb` |

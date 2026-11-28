@@ -7,7 +7,7 @@ async function main(): Promise<void> {
   // Loopback only by default (127.0.0.1:8081). config.host may override it;
   // exposing the service is the operator's reverse proxy, not this process.
   // Node is an external runtime dependency; no executable path is hardcoded.
-  await app.listen({ host: config.host, port: config.port });
+  await app.listen(config.host, config.port);
 }
 
 main().catch((err: unknown) => {

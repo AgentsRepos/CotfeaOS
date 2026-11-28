@@ -1,8 +1,6 @@
 // HTTP contract layer: unified envelopes, error codes, request-body
-// validation and small URL helpers. Kept dependency-free (types only) so
+// validation and small URL helpers. Kept free of the HTTP framework so
 // routes, plugins and app.ts can all import it without cycles.
-
-import type { FastifyReply } from 'fastify';
 
 // --- Unified response envelope -------------------------------------------
 // Every /api/* response is either {ok:true,data} or
@@ -79,11 +77,16 @@ export class ApiError extends Error {
   }
 }
 
-// Async route handlers return ok(data) directly (never `return reply.send()`,
-// which would make Fastify send twice). Errors are thrown as ApiError and
-// rendered centrally by app.ts's error handler below.
-export function sendFail(reply: FastifyReply, code: ApiCode, message?: string): FastifyReply {
-  return reply.code(ERROR_STATUS[code]).send(fail(code, message));
+// Route handlers return c.json(ok(data)). Errors are thrown as ApiError and
+// rendered centrally by app.ts. A body that is not JSON is the same 400 as a
+// body that parses but is not a usable credentials object.
+export async function readJsonBody(req: { json(): Promise<unknown> }): Promise<unknown> {
+  try {
+    return await req.json();
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError('INVALID_BODY');
+  }
 }
 
 // --- Request body validation ---------------------------------------------

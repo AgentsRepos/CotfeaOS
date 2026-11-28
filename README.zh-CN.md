@@ -47,8 +47,8 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 
 | 层 | 选择 |
 |---|---|
-| 服务端 | Node.js（**外部环境依赖**，`>= 18`）+ Fastify（TypeScript） |
-| 客户端 | Vue3 + TypeScript + Vite + Pinia |
+| 服务端 | Node.js（**外部环境依赖**，`>= 18`）+ Hono on Node（TypeScript）。上一选型：Fastify 4 |
+| 客户端 | Vue3 + TypeScript + Vite 8（Rolldown + Oxc）+ Pinia。上一选型：Vite 6 |
 | 存储 | 纯 JSON 账号库（原子 `writeFile` + `rename` + `init.lock`），不用 SQLite |
 | 终端 | `node-pty` + WebSocket |
 | 工具链 | pnpm 10 + corepack、esbuild、`dpkg-deb` |

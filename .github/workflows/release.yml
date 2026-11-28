@@ -143,8 +143,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # 构建期 Node（不是目标机 Node；方案 A 不 vendor、不锁 22）
-          node-version: 20
+          # 构建机 Node。Vite 8 需要 20.19+ 或 22.12+。这不是目标机运行时：
+          # deb 仍 Depends: nodejs (>= 18)，不 vendor、不锁 22。
+          node-version: 22
 
       - name: 系统依赖
         run: |

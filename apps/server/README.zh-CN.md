@@ -17,12 +17,12 @@ CotfeaOS 的 API 服务。它**只提供 `/api/*`**，默认监听
 | 项 | 选型 |
 |---|---|
 | 运行时 | Node.js **>= 18**，**外部环境依赖**（deb 声明 `Depends: nodejs (>= 18)`）；不 vendor Node、不锁 22、不硬编码 node 可执行路径 |
-| 框架 | Fastify 4 + TypeScript |
+| 框架 | Hono on Node + TypeScript（`hono`、`@hono/node-server` 1.x、`@hono/node-ws`）。上一选型：Fastify 4。不用 2.x 适配器，因其要求 Node ≥ 20 |
 | 构建 | esbuild 打包为单个 `dist/server.mjs` |
 | 账号库 | 纯 JS 原子 JSON 文件（不用 SQLite / `node:sqlite` / `better-sqlite3`） |
 | 密码 | `node:crypto.scrypt`，随机 16B salt、N=16384/r=8/p=1，格式 `scrypt$salt$hash`，`timingSafeEqual` |
 | token | `randomBytes(32)`，长期有效、无过期/无刷新；server 只存 **SHA-256 指纹** |
-| 终端 | `node-pty` + `@fastify/websocket` |
+| 终端 | `node-pty` + `@hono/node-ws`（`ws`） |
 
 ## 常用命令
 

@@ -1,5 +1,5 @@
-// API-contract unit tests using Fastify's inject() (no listen, no external
-// process). Only written here, never executed on this host; CI runs `npm test`.
+// API-contract unit tests against the Hono app's fetch handler (no listen,
+// no external process). WebSocket upgrade behavior lives in ws.test.mjs.
 //
 // A TypeScript source is bundled to a temporary .mjs so `node --test` can
 // import it without a TS loader. node-pty stays external: no WS connection is
@@ -46,6 +46,37 @@ const loaded = await loadModule('app.ts');
 const { buildApp } = loaded.mod;
 process.on('exit', loaded.cleanup);
 
+/** Hono `app.request()` shaped like the old inject() assertions. */
+async function inject(app, { method = 'GET', url, headers, payload }) {
+  const reqHeaders = new Headers();
+  if (headers) {
+    for (const [key, value] of Object.entries(headers)) {
+      if (value !== undefined && value !== null) reqHeaders.set(key, String(value));
+    }
+  }
+  /** @type {string | undefined} */
+  let body;
+  if (payload !== undefined) {
+    body = JSON.stringify(payload);
+    if (!reqHeaders.has('content-type')) reqHeaders.set('content-type', 'application/json');
+  }
+  const res = await app.request(url, { method, headers: reqHeaders, body });
+  const text = await res.text();
+  /** @type {Record<string, string>} */
+  const headerObj = {};
+  res.headers.forEach((value, key) => {
+    headerObj[key] = value;
+  });
+  return {
+    statusCode: res.status,
+    headers: headerObj,
+    body: text,
+    json() {
+      return text.length > 0 ? JSON.parse(text) : undefined;
+    },
+  };
+}
+
 const tempDir = () => mkdtempSync(join(tmpdir(), 'cotfea-api-'));
 const configFor = (dataDir) => ({
   host: '127.0.0.1',
@@ -63,7 +94,7 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
   const dataDir = tempDir();
   const app = await buildApp(configFor(dataDir));
   try {
-    let res = await app.inject({ method: 'GET', url: `${BASE}/setup/status` });
+    let res = await inject(app, { method: 'GET', url: `${BASE}/setup/status` });
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.json(), {
       ok: true,
@@ -75,7 +106,7 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
       },
     });
 
-    res = await app.inject({ method: 'GET', url: `${BASE}/meta` });
+    res = await inject(app, { method: 'GET', url: `${BASE}/meta` });
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().data.apiVersion, 'v1');
     assert.equal(res.json().data.minClientVersion, '0.1.0');
@@ -89,13 +120,13 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
       `${BASE}/apps`,
       '/api/terminal/v1/ws',
     ]) {
-      res = await app.inject({ method: 'GET', url });
+      res = await inject(app, { method: 'GET', url });
       assert.ok(res.statusCode >= 400, url);
       assert.equal(res.json().ok, false);
       assert.equal(res.json().data, undefined);
     }
 
-    res = await app.inject({
+    res = await inject(app, {
       method: 'POST',
       url: `${BASE}/auth/login`,
       payload: { username: 'admin', password: 'whatever' },
@@ -104,7 +135,7 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
     assert.equal(res.json().error.code, 'NOT_INITIALIZED');
 
     // Preflight allows any Origin in this window, with Vary: Origin.
-    res = await app.inject({
+    res = await inject(app, {
       method: 'OPTIONS',
       url: `${BASE}/setup/status`,
       headers: { origin: EVIL },
@@ -135,11 +166,11 @@ test('leftover init.lock does not report an unfinished setup as initialized', as
   writeFileSync(join(dataDir, 'init.lock'), `${unusedPid()}\n`);
   const app = await buildApp(configFor(dataDir));
   try {
-    let res = await app.inject({ method: 'GET', url: `${BASE}/setup/status` });
+    let res = await inject(app, { method: 'GET', url: `${BASE}/setup/status` });
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().data.initialized, false);
 
-    res = await app.inject({
+    res = await inject(app, {
       method: 'POST',
       url: `${BASE}/setup/admin`,
       headers: { origin: ORIGIN },
@@ -149,7 +180,7 @@ test('leftover init.lock does not report an unfinished setup as initialized', as
     assert.equal(res.json().ok, true);
     assert.equal(res.json().data.user.username, 'admin');
 
-    res = await app.inject({ method: 'GET', url: `${BASE}/setup/status` });
+    res = await inject(app, { method: 'GET', url: `${BASE}/setup/status` });
     assert.equal(res.json().data.initialized, true);
   } finally {
     await app.close();
@@ -162,7 +193,7 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
   const app = await buildApp(configFor(dataDir));
   try {
     const setup = (payload) =>
-      app.inject({
+      inject(app, {
         method: 'POST',
         url: `${BASE}/setup/admin`,
         headers: { origin: ORIGIN },
@@ -204,14 +235,14 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
     );
 
     // Non-whitelisted Origin is 403 for both API and preflight.
-    res = await app.inject({
+    res = await inject(app, {
       method: 'GET',
       url: `${BASE}/apps`,
       headers: { origin: EVIL, authorization: `Bearer ${firstToken}` },
     });
     assert.equal(res.statusCode, 403);
     assert.equal(res.json().error.code, 'ORIGIN_NOT_ALLOWED');
-    res = await app.inject({
+    res = await inject(app, {
       method: 'OPTIONS',
       url: `${BASE}/apps`,
       headers: { origin: EVIL },
@@ -220,7 +251,7 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
 
     // Wrong password and unknown username share one 401 wording.
     const login = (payload) =>
-      app.inject({ method: 'POST', url: `${BASE}/auth/login`, payload });
+      inject(app, { method: 'POST', url: `${BASE}/auth/login`, payload });
     const wrong = await login({ username: 'admin', password: 'nope' });
     const ghost = await login({ username: 'ghost', password: 'nope' });
     assert.equal(wrong.statusCode, 401);
@@ -232,17 +263,17 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
     assert.equal(res.statusCode, 200);
     const token = res.json().data.token;
 
-    res = await app.inject({
+    res = await inject(app, {
       method: 'GET',
       url: `${BASE}/auth/me`,
       headers: { authorization: `Bearer ${token}` },
     });
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().data.user.username, 'admin');
-    res = await app.inject({ method: 'GET', url: `${BASE}/auth/me` });
+    res = await inject(app, { method: 'GET', url: `${BASE}/auth/me` });
     assert.equal(res.statusCode, 401);
 
-    res = await app.inject({
+    res = await inject(app, {
       method: 'GET',
       url: `${BASE}/apps`,
       headers: { authorization: `Bearer ${token}` },
@@ -252,13 +283,13 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
     assert.equal(apps.filter((a) => a.status === 'active').length, 1, 'terminal active');
     assert.equal(apps.filter((a) => a.status === 'placeholder').length, 4, '4 placeholders');
 
-    res = await app.inject({
+    res = await inject(app, {
       method: 'POST',
       url: `${BASE}/auth/logout`,
       headers: { authorization: `Bearer ${token}` },
     });
     assert.equal(res.statusCode, 200);
-    res = await app.inject({
+    res = await inject(app, {
       method: 'GET',
       url: `${BASE}/auth/me`,
       headers: { authorization: `Bearer ${token}` },
@@ -268,7 +299,7 @@ test('setup -> login -> me/apps -> logout, Origin lock and restart persistence',
     // The setup-issued token is still valid after a server restart.
     const restarted = await buildApp(configFor(dataDir));
     try {
-      res = await restarted.inject({
+      res = await inject(restarted, {
         method: 'GET',
         url: `${BASE}/auth/me`,
         headers: { authorization: `Bearer ${firstToken}` },

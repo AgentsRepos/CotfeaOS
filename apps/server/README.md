@@ -18,12 +18,12 @@ this service cross-origin with `Authorization: Bearer <token>`.
 | Item | Choice |
 |---|---|
 | Runtime | Node.js **>= 18**, an **external** dependency (`Depends: nodejs (>= 18)`). Node is not vendored, no Node release is pinned, no executable path is hardcoded |
-| Framework | Fastify 4 + TypeScript |
+| Framework | Hono on Node + TypeScript (`hono`, `@hono/node-server` 1.x, `@hono/node-ws`). Previous selection: Fastify 4. Adapter 2.x is not used because it requires Node ≥ 20 |
 | Build | esbuild bundles everything into a single `dist/server.mjs` |
 | Accounts | Pure-JS atomic JSON files (no SQLite / `node:sqlite` / `better-sqlite3`) |
 | Passwords | `node:crypto.scrypt`, random 16 B salt, N=16384/r=8/p=1, `scrypt$salt$hash`, `timingSafeEqual` |
 | Tokens | `randomBytes(32)`, long-lived, no expiry/refresh; server stores only the **SHA-256 fingerprint** |
-| Terminal | `node-pty` + `@fastify/websocket` |
+| Terminal | `node-pty` + `@hono/node-ws` (`ws`) |
 
 ## Commands
 

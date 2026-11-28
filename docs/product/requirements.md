@@ -49,7 +49,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 - 根文档已创建（`README.md` 英文默认 + `README.zh-CN.md` 中文），描述项目说明、
   本期范围、技术栈、仓库结构、安全须知与 Linux 验证步骤。
 - 本期三个独立工程：`apps/server`（Node API）、`apps/client`
-  （Vue3 + TS + Vite 桌面壳）、`apps/terminal`（终端，本期首个真实组件、
+  （Vue3 + TS + Vite 8 桌面壳；上一选型 Vite 6）、`apps/terminal`（终端，本期首个真实组件、
   组件接入契约参考实现）。
 - 后续组件 `apps/{settings,files,downloads,app-manager}` 本期**仅占位图标**，
   不建业务代码。【待确认：是否仅图标配置占位、连目录都不建】
@@ -161,7 +161,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 | 1 | systemd `User=` | **已确认（变更 8-1）**：非 root 专用系统账号 `cotfea`，不再保留「要 root 需明确」的开放口 |
 | 2 | 本地存储 | **已确认（变更 9 / 方案 A）**：纯 JS 原子 JSON（`writeFile` + `rename` + `init.lock` O_EXCL），不用 SQLite / `node:sqlite`，见 §11 |
 | 3 | 密码哈希 | `scrypt`（Node 内置 `crypto`，零额外依赖） |
-| 4 | 后端框架 | Fastify（TS）；否决 NestJS（体积 / 启动）、Express（缺内建校验） |
+| 4 | 后端框架 | **Hono on Node**（TS，`@hono/node-server` 1.x + `@hono/node-ws` / `ws`）；**上一选型 Fastify 4**。否决 NestJS（体积 / 启动）、Express（缺内建校验）。不用 `@hono/node-server` 2.x（要求 Node ≥ 20，与 `Depends: nodejs (>= 18)` 冲突） |
 | 5 | 窗口状态管理 | Pinia + 框架层自研 WindowManager；状态（含 `x/y`、`activeId`、z-index、`prevRect` / `prevState`）归框架层，组件只读 `ctx.window`、不得自管层级 / 焦点（变更 12） |
 | 6 | 打包 | `scripts/build.mjs` + `dpkg-deb --build`；否决 fpm / electron-builder |
 | 7 | 终端判定命令集 | `echo` / `whoami` / `pwd` / `date` 四条最小集 |

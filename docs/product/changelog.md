@@ -488,6 +488,25 @@
 - **当前**：Phase 4 静态审查经独立复核收口。本机仍无法实跑，**CI 是唯一实际
   验证入口**；build scripts 实际放行行为仍以首次 CI 实跑为准。
 
+## 2026-11-28 · 技术栈升级：Fastify 4 → Hono，Vite 6 → Vite 8
+
+- 服务端 HTTP 框架由 **Fastify 4**（`fastify` + `@fastify/websocket`）换为 **Hono on Node**：
+  `hono` + `@hono/node-server` 1.x + `@hono/node-ws`（底层 `ws`）。不使用
+  `@hono/node-server` 2.x，因为该大版本要求 Node ≥ 20，与冻结约束
+  「Node 外部环境、`Depends: nodejs (>= 18)`、不锁 22」冲突；1.x 仍支持
+  Node 18.14.1+（Debian 12 的 18.19.0 满足）。
+- WebSocket 仍是 `/api/terminal/v1/ws`、首帧认证、token 不进 URL、ping/pong、
+  关连即杀进程组。CORS 在 Upgrade 握手路径上不改响应头，避免与
+  `upgradeWebSocket` 的 header 冲突；Origin 白名单仍在升级前以 403 拒绝。
+- 前端工具链由 **Vite 6** 升到官方 **Vite 8**（Rolldown + Oxc）及配套
+  `@vitejs/plugin-vue` 6。client 与 terminal 都走这条工具链，不引入 Rsbuild。
+  terminal 仍构建为单个自包含 `dist/index.js`，由 client 运行时动态加载。
+- esbuild 仍把 server 打成单个 `dist/server.mjs`（及 `dist/index.mjs` 别名）。
+  冻结决策未改：两个 deb、JSON 账号库、`cotfea` 用户、窗口系统、node-pty
+  ABI 矩阵、Ubuntu 24.04 ABI 109 安装说明。
+- 同步：`decisions.md` §3、`requirements.md` 默认项 4、根 README 双语技术栈表、
+  `apps/server` 双语 README、`delivery-plan.md` §3.6。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。

@@ -12,6 +12,11 @@ import vue from '@vitejs/plugin-vue'
  */
 export default defineConfig({
   plugins: [vue()],
+  // Lib mode does not rewrite process.env.NODE_ENV. This file is loaded in the
+  // browser with import(), so the shipped bundle must not touch Node globals.
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
@@ -23,7 +28,8 @@ export default defineConfig({
       formats: ['es'],
       fileName: () => 'index.js',
     },
-    rollupOptions: {
+    // Vite 8 bundles with Rolldown. `rollupOptions` is the deprecated alias.
+    rolldownOptions: {
       external: [],
     },
   },
