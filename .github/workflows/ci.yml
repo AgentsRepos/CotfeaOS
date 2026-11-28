@@ -153,15 +153,44 @@ jobs:
           # 只针对当前 Node ABI 编译 node-pty（其 install script 是 node-gyp rebuild）。
           # 版本取自 apps/server 的依赖声明，保证与 server 侧加载的 API 一致；
           # 不在目标机编译，编译产物随 deb 携带。
-          mkdir -p .ci-pty && cd .ci-pty
-          npm init -y >/dev/null 2>&1
+          # npm init 用目录名当包名。前导点（".ci-pty"）是非法 npm 包名，
+          # 再把 init 的 stdout/stderr 重定向到 /dev/null 会让作业在约 200ms
+          # 内以 exit 1 结束且日志里看不到 "Invalid name"。目录名必须合法，
+          # 并且保留 npm 的输出。
+          rm -rf ci-pty
+          mkdir -p ci-pty
+          cd ci-pty
+          npm init -y
           PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
           [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
           echo "编译 node-pty@$PTY_VER  Node $(node -v)  ABI=$ABI  arch=$ARCH"
           npm install "node-pty@${PTY_VER}" --no-audit --no-fund
           PTY_PKG_DIR="$(pwd)/node_modules/node-pty"
-          PTY_NODE="$(find "$PTY_PKG_DIR" -type f -name pty.node | head -n 1 || true)"
-          [ -n "$PTY_NODE" ] || { echo "未产出 pty.node"; exit 1; }
+          # node-pty 的 npm 包自带 prebuilds/{darwin,win32}-*/pty.node。
+          # `find | head -n 1` 按目录顺序取第一个，有时拷到 Mach-O / PE，
+          # dlopen 就报 invalid ELF header；而 spawn() 走 loadNativeModule()，
+          # 优先 build/Release/pty.node，所以冒烟仍能通过。只拷那一份，并拒绝非 ELF。
+          PTY_NODE=""
+          NODE_ARCH="$(node -p process.arch)"
+          for rel in build/Release/pty.node build/Debug/pty.node "prebuilds/linux-${NODE_ARCH}/pty.node"; do
+            cand="$PTY_PKG_DIR/$rel"
+            if [ -s "$cand" ]; then
+              PTY_NODE="$cand"
+              break
+            fi
+          done
+          if [ -z "$PTY_NODE" ]; then
+            echo "未找到本机 node-pty 原生模块。包内 *.node："
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          MAGIC="$(od -An -t x1 -N 4 "$PTY_NODE" | tr -d ' \n')"
+          if [ "$MAGIC" != "7f454c46" ]; then
+            echo "拒绝非 ELF pty.node: $PTY_NODE (magic=$MAGIC)"
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          echo "使用 $PTY_NODE"
 
           # 加载冒烟：真正 spawn 一次 bash 并读回输出
           node -e '
@@ -259,19 +288,26 @@ jobs:
           dpkg-deb -c "$C"
           [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ] || { echo 'server Depends 不符'; exit 1; }
           [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ] || { echo 'client Depends 不符'; exit 1; }
+          # grep -q 在 pipefail 下会让 dpkg-deb/tar 收到 SIGPIPE（exit 2，
+          # "stdout: write error"），流水线被当成失败，即使匹配已经找到。
+          # 先把清单落到文件再 grep。
+          dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
+          dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
           for p in ./usr/bin/cotfea-service ./usr/lib/cotfea-server/server.mjs ./etc/cotfea/config.json \
                    ./lib/systemd/system/cotfea-server.service ./var/lib/cotfea; do
-            dpkg-deb -c "$S" | grep -q "$p" || { echo "server 缺 $p"; exit 1; }
+            grep -q "$p" "$RUNNER_TEMP/server.list" || { echo "server 缺 $p"; exit 1; }
           done
           # 每 arch 1 个 server deb 内含 3 个 ABI 变体
           for abi in 108 115 127; do
-            dpkg-deb -c "$S" | grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" \
+            grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list" \
               || { echo "server 缺 ABI $abi 变体"; exit 1; }
           done
           for p in ./usr/lib/cotfea-client/serve.mjs ./usr/share/cotfea-client/ ./lib/systemd/system/cotfea-client.service; do
-            dpkg-deb -c "$C" | grep -q "$p" || { echo "client 缺 $p"; exit 1; }
+            grep -q "$p" "$RUNNER_TEMP/client.list" || { echo "client 缺 $p"; exit 1; }
           done
-          dpkg-deb --ctrl-tarfile "$S" | tar -xO ./conffiles | grep -qxF '/etc/cotfea/config.json'
+          dpkg-deb --ctrl-tarfile "$S" > "$RUNNER_TEMP/server.ctrl.tar"
+          tar -xO -f "$RUNNER_TEMP/server.ctrl.tar" ./conffiles > "$RUNNER_TEMP/conffiles"
+          grep -qxF '/etc/cotfea/config.json' "$RUNNER_TEMP/conffiles"
           echo 'deb 布局与元数据校验通过'
 
       - name: 容器内 dpkg -i + 启动 + curl / WS / purge 冒烟
@@ -280,11 +316,17 @@ jobs:
           cat > "$RUNNER_TEMP/cotfea-smoke.sh" <<'SMOKE'
           #!/bin/bash
           # 干净 Debian 12 目标机：系统 Node 18.19.0 满足 Depends: nodejs (>= 18)。
+          # 调用约定：cotfea-smoke.sh <version> <arch>
           set -euo pipefail
-          ARCH="${1}"
-          VERSION="${2}"
+          VERSION="${1}"
+          ARCH="${2}"
           SERVER_DEB="/artifacts/cotfea-server_${VERSION}_${ARCH}.deb"
           CLIENT_DEB="/artifacts/cotfea-client_${VERSION}_${ARCH}.deb"
+          if [ ! -f "$SERVER_DEB" ] || [ ! -f "$CLIENT_DEB" ]; then
+            echo "缺少安装包（期望 ${SERVER_DEB} 与 ${CLIENT_DEB}）" >&2
+            ls -la /artifacts >&2 || true
+            exit 1
+          fi
 
           echo "== [1/8] 目标机运行时依赖 =="
           apt-get update -qq
@@ -297,12 +339,17 @@ jobs:
           echo "== [2/8] 分别 dpkg -i 两包（互不 Depends，可独立安装）=="
           dpkg -i "$CLIENT_DEB"
           dpkg -i "$SERVER_DEB"
-          dpkg -s cotfea-server | grep -qxF 'Depends: nodejs (>= 18)'
-          dpkg -s cotfea-client  | grep -qxF 'Depends: nodejs (>= 18)'
+          # 不要 `cmd | grep -q`：pipefail 下 grep 提前退出会让上游收到 SIGPIPE，
+          # 匹配成功也被当成失败。先落盘再 grep。
+          dpkg -s cotfea-server > /tmp/cotfea-server.status
+          dpkg -s cotfea-client > /tmp/cotfea-client.status
+          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-server.status
+          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-client.status
           # postinst 只 daemon-reload：装后两 unit 非 enabled / 非 running
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-server.service
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-client.service
-          dpkg-query -S /etc/cotfea/config.json | grep -q '^cotfea-server:'
+          dpkg-query -S /etc/cotfea/config.json > /tmp/conffile.owner
+          grep -q '^cotfea-server:' /tmp/conffile.owner
           for abi in 108 115 127; do
             test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
           done
@@ -322,9 +369,11 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ >/dev/null || { cat /tmp/cotfea-client.log; exit 1; }
 
           echo "== [4/8] server 默认仅监听 127.0.0.1:8081（由 config.json 决定）=="
-          ss -ltnp | grep -q '127.0.0.1:8081' || { echo '8081 未绑回环'; cat /tmp/cotfea-server.log; exit 1; }
-          ! ss -ltnp | grep -q '0.0.0.0:8081' || { echo '8081 不应绑 0.0.0.0'; exit 1; }
-          curl -fsS http://127.0.0.1:8080/ | grep -qi '<html'
+          ss -ltnp > /tmp/ss.txt
+          grep -q '127.0.0.1:8081' /tmp/ss.txt || { echo '8081 未绑回环'; cat /tmp/ss.txt /tmp/cotfea-server.log; exit 1; }
+          if grep -q '0.0.0.0:8081' /tmp/ss.txt; then echo '8081 不应绑 0.0.0.0'; cat /tmp/ss.txt; exit 1; fi
+          curl -fsS http://127.0.0.1:8080/ > /tmp/index.html
+          grep -qi '<html' /tmp/index.html
 
           echo "== [5/8] /meta 版本字段（架构预留；裁决 25 本期不做版本门禁）=="
           META="$(curl -fsS http://127.0.0.1:8081/api/_core/v1/meta)"

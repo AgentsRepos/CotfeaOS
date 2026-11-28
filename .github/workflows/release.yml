@@ -62,14 +62,38 @@ jobs:
           esac
           [ "$HOST_ARCH" = "$ARCH" ] || { echo "runner 架构与 --arch 不符"; exit 1; }
 
-          mkdir -p .ci-pty && cd .ci-pty
-          npm init -y >/dev/null 2>&1
+          # npm init 用目录名当包名。前导点（".ci-pty"）是非法 npm 包名，
+          # 重定向 init 输出会把 "Invalid name" 吞掉。目录名必须合法。
+          rm -rf ci-pty
+          mkdir -p ci-pty
+          cd ci-pty
+          npm init -y
           PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
           [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
           npm install "node-pty@${PTY_VER}" --no-audit --no-fund
           PTY_PKG_DIR="$(pwd)/node_modules/node-pty"
-          PTY_NODE="$(find "$PTY_PKG_DIR" -type f -name pty.node | head -n 1 || true)"
-          [ -n "$PTY_NODE" ] || { echo "未产出 pty.node"; exit 1; }
+          # 与 ci.yml 相同：不要 find|head，否则会拷到包内的 darwin/win32 prebuild。
+          PTY_NODE=""
+          NODE_ARCH="$(node -p process.arch)"
+          for rel in build/Release/pty.node build/Debug/pty.node "prebuilds/linux-${NODE_ARCH}/pty.node"; do
+            cand="$PTY_PKG_DIR/$rel"
+            if [ -s "$cand" ]; then
+              PTY_NODE="$cand"
+              break
+            fi
+          done
+          if [ -z "$PTY_NODE" ]; then
+            echo "未找到本机 node-pty 原生模块。包内 *.node："
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          MAGIC="$(od -An -t x1 -N 4 "$PTY_NODE" | tr -d ' \n')"
+          if [ "$MAGIC" != "7f454c46" ]; then
+            echo "拒绝非 ELF pty.node: $PTY_NODE (magic=$MAGIC)"
+            find "$PTY_PKG_DIR" -type f -name '*.node' -print
+            exit 1
+          fi
+          echo "使用 $PTY_NODE"
 
           node -e '
             const pty = require(process.argv[1]);
@@ -162,12 +186,17 @@ jobs:
           C="$(ls dist/cotfea-client_*_${{ matrix.arch }}.deb)"
           [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ]
           [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ]
+          # grep -q 配合 pipefail 会把 dpkg-deb 的 SIGPIPE（exit 2）当成失败。
+          dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
+          dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
           for abi in 108 115 127; do
-            dpkg-deb -c "$S" | grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node"
+            grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list"
           done
-          dpkg-deb -c "$S" | grep -q './etc/cotfea/config.json'
-          dpkg-deb --ctrl-tarfile "$S" | tar -xO ./conffiles | grep -qxF '/etc/cotfea/config.json'
-          dpkg-deb -c "$C" | grep -q './usr/lib/cotfea-client/serve.mjs'
+          grep -q './etc/cotfea/config.json' "$RUNNER_TEMP/server.list"
+          dpkg-deb --ctrl-tarfile "$S" > "$RUNNER_TEMP/server.ctrl.tar"
+          tar -xO -f "$RUNNER_TEMP/server.ctrl.tar" ./conffiles > "$RUNNER_TEMP/conffiles"
+          grep -qxF '/etc/cotfea/config.json' "$RUNNER_TEMP/conffiles"
+          grep -q './usr/lib/cotfea-client/serve.mjs' "$RUNNER_TEMP/client.list"
           echo "本架构产物自校验通过（1 个 server deb 内含 3 个 ABI 变体）"
 
       - uses: actions/upload-artifact@v4

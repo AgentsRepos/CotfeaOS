@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -175,6 +175,44 @@ test('init.lock uses O_EXCL and is always released', async () => {
       mod.withInitLock(dataDir, () => {
         throw new Error('boom');
       }), /boom/);
+    assert.equal(existsSync(join(dataDir, 'init.lock')), false);
+  } finally {
+    cleanup();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+function unusedPid() {
+  for (let pid = 1_000_000; pid < 1_002_000; pid++) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if (err && err.code === 'ESRCH') return pid;
+    }
+  }
+  throw new Error('could not find an unused pid');
+}
+
+test('leftover init.lock from a dead holder is reclaimed, a live pid is not', async () => {
+  const { mod, cleanup } = await loadModule('db/init-lock.ts');
+  const dataDir = tempDir();
+  try {
+    writeFileSync(join(dataDir, 'init.lock'), `${unusedPid()}\n`);
+    assert.equal(mod.withInitLock(dataDir, () => 'reclaimed'), 'reclaimed');
+    assert.equal(existsSync(join(dataDir, 'init.lock')), false, 'stale lock released after retry');
+
+    // A live pid is a concurrent setup, even if this process does not hold the fd.
+    writeFileSync(join(dataDir, 'init.lock'), `${process.pid}\n`);
+    assert.throws(() => mod.withInitLock(dataDir, () => 'nope'), mod.InitLockBusyError);
+    assert.equal(existsSync(join(dataDir, 'init.lock')), true, 'live lock is left in place');
+    rmSync(join(dataDir, 'init.lock'));
+
+    // Empty file: fresh means "pid not written yet"; old means the creator died.
+    writeFileSync(join(dataDir, 'init.lock'), '');
+    assert.throws(() => mod.withInitLock(dataDir, () => 'nope'), mod.InitLockBusyError);
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(join(dataDir, 'init.lock'), old, old);
+    assert.equal(mod.withInitLock(dataDir, () => 'reclaimed-empty'), 'reclaimed-empty');
     assert.equal(existsSync(join(dataDir, 'init.lock')), false);
   } finally {
     cleanup();
