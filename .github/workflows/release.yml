@@ -62,8 +62,12 @@ jobs:
           esac
           [ "$HOST_ARCH" = "$ARCH" ] || { echo "runner 架构与 --arch 不符"; exit 1; }
 
-          mkdir -p .ci-pty && cd .ci-pty
-          npm init -y >/dev/null 2>&1
+          # npm init 用目录名当包名。前导点（".ci-pty"）是非法 npm 包名，
+          # 重定向 init 输出会把 "Invalid name" 吞掉。目录名必须合法。
+          rm -rf ci-pty
+          mkdir -p ci-pty
+          cd ci-pty
+          npm init -y
           PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
           [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
           npm install "node-pty@${PTY_VER}" --no-audit --no-fund

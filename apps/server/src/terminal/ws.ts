@@ -27,6 +27,18 @@ function ptyArchNames(): string[] {
   return process.arch === 'x64' ? ['amd64', 'x64'] : [process.arch];
 }
 
+/**
+ * This Node's ABI is outside the prebuilt matrix, or the matching pty.node
+ * is missing / cannot be loaded. Callers surface the message and do not
+ * spawn a shell.
+ */
+export class PtyAbiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PtyAbiError';
+  }
+}
+
 /** Resolve, verify and actually load the ABI-matched pty.node for this Node. */
 export function resolvePtyAddon(): string {
   const abi = process.versions.modules;

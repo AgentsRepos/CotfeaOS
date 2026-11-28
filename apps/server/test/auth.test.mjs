@@ -119,6 +119,44 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
   }
 });
 
+function unusedPid() {
+  for (let pid = 1_000_000; pid < 1_002_000; pid++) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if (err && err.code === 'ESRCH') return pid;
+    }
+  }
+  throw new Error('could not find an unused pid');
+}
+
+test('leftover init.lock does not report an unfinished setup as initialized', async () => {
+  const dataDir = tempDir();
+  writeFileSync(join(dataDir, 'init.lock'), `${unusedPid()}\n`);
+  const app = await buildApp(configFor(dataDir));
+  try {
+    let res = await app.inject({ method: 'GET', url: `${BASE}/setup/status` });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().data.initialized, false);
+
+    res = await app.inject({
+      method: 'POST',
+      url: `${BASE}/setup/admin`,
+      headers: { origin: ORIGIN },
+      payload: { username: 'admin', password: PASSWORD },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().ok, true);
+    assert.equal(res.json().data.user.username, 'admin');
+
+    res = await app.inject({ method: 'GET', url: `${BASE}/setup/status` });
+    assert.equal(res.json().data.initialized, true);
+  } finally {
+    await app.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('setup -> login -> me/apps -> logout, Origin lock and restart persistence', async () => {
   const dataDir = tempDir();
   const app = await buildApp(configFor(dataDir));

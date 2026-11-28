@@ -109,7 +109,7 @@ tasks:
   clean:
     desc: 清理构建产物（dist、各工程 dist、packaging staging、预编译 .node 暂存）
     cmds:
-      - rm -rf dist build/pty packaging/server/build packaging/client/build .ci-pty apps/*/dist
+      - rm -rf dist build/pty packaging/server/build packaging/client/build ci-pty apps/*/dist
 
   release:local:
     desc: 本地编排 lint / typecheck / 三工程 build / 双架构 deb / 汇总 SHA256SUMS

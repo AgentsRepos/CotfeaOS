@@ -153,8 +153,14 @@ jobs:
           # 只针对当前 Node ABI 编译 node-pty（其 install script 是 node-gyp rebuild）。
           # 版本取自 apps/server 的依赖声明，保证与 server 侧加载的 API 一致；
           # 不在目标机编译，编译产物随 deb 携带。
-          mkdir -p .ci-pty && cd .ci-pty
-          npm init -y >/dev/null 2>&1
+          # npm init 用目录名当包名。前导点（".ci-pty"）是非法 npm 包名，
+          # 再把 init 的 stdout/stderr 重定向到 /dev/null 会让作业在约 200ms
+          # 内以 exit 1 结束且日志里看不到 "Invalid name"。目录名必须合法，
+          # 并且保留 npm 的输出。
+          rm -rf ci-pty
+          mkdir -p ci-pty
+          cd ci-pty
+          npm init -y
           PTY_VER="$(node -p 'const p=require("../apps/server/package.json"); (p.dependencies&&p.dependencies["node-pty"])||(p.devDependencies&&p.devDependencies["node-pty"])||""')"
           [ -n "$PTY_VER" ] || { echo "apps/server/package.json 未声明 node-pty 依赖"; exit 1; }
           echo "编译 node-pty@$PTY_VER  Node $(node -v)  ABI=$ABI  arch=$ARCH"
@@ -280,11 +286,17 @@ jobs:
           cat > "$RUNNER_TEMP/cotfea-smoke.sh" <<'SMOKE'
           #!/bin/bash
           # 干净 Debian 12 目标机：系统 Node 18.19.0 满足 Depends: nodejs (>= 18)。
+          # 调用约定：cotfea-smoke.sh <version> <arch>
           set -euo pipefail
-          ARCH="${1}"
-          VERSION="${2}"
+          VERSION="${1}"
+          ARCH="${2}"
           SERVER_DEB="/artifacts/cotfea-server_${VERSION}_${ARCH}.deb"
           CLIENT_DEB="/artifacts/cotfea-client_${VERSION}_${ARCH}.deb"
+          if [ ! -f "$SERVER_DEB" ] || [ ! -f "$CLIENT_DEB" ]; then
+            echo "缺少安装包（期望 ${SERVER_DEB} 与 ${CLIENT_DEB}）" >&2
+            ls -la /artifacts >&2 || true
+            exit 1
+          fi
 
           echo "== [1/8] 目标机运行时依赖 =="
           apt-get update -qq
