@@ -169,12 +169,17 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
   `workflow_dispatch` → matrix `[amd64,arm64]` → `build.mjs --arch` → upload-artifact
   → publish job 汇总 `SHA256SUMS` + notes → `gh release create`。
 - **`install.sh`**：在线路径读取 `AgentsRepos/CotfeaOS` 最新稳定 GitHub Release，
-  只走 HTTPS，对照该 Release 的 `SHA256SUMS` 校验后安装本架构的 `cotfea-server`
-  与 `cotfea-client`。有 `dpkg` 时装两个 `.deb`；没有 `dpkg` 时才把两个 tar.gz
-  解到系统根（它们是包目录树，不是可搬迁前缀，因此没有 `~/.local` 安装；Node
-  仍是外部环境，不在包内）。`./install.sh --local ./dist`（无参数且 `./dist`
-  目录存在时同样）只装本地目录，不访问 GitHub，且目录内必须有 `SHA256SUMS`。
-  两条路径都要求本机已有 Node.js >= 18，并且**不 enable / start**。尚无 Release
+  只走 HTTPS，对照该 Release 的 `SHA256SUMS` 校验后安装本架构的包。不带选择器时
+  安装 `cotfea-server` 与 `cotfea-client`；参数 `server` / `client`（或
+  `--server` / `--client`）只装其中一个，两个都写与不写相同。只校验、只下载被选中的
+  包，未选中的包不必存在。两包版本必须一致的检查只在同时安装时生效。
+  `server` / `client` 不是目录名；目录真的叫这个名字时用 `--local server`。
+  有 `dpkg` 时装 `.deb`；没有 `dpkg` 时才把对应 tar.gz 解到系统根（它们是包目录树，
+  不是可搬迁前缀，因此没有 `~/.local` 安装；Node 仍是外部环境，不在包内）。
+  `./install.sh --local ./dist`（无参数且 `./dist` 目录存在时同样）只装本地目录，
+  不访问 GitHub，且目录内必须有 `SHA256SUMS`。`--download`、`--online`、`--arch`
+  都能带这个选择器。各路径都要求本机已有 Node.js >= 18，并且**不 enable / start**。
+  server 仍只听 `127.0.0.1:8081`，client 默认仍听 `0.0.0.0:8080`。尚无 Release
   时在线路径明确失败并提示本地构建；脚本不创建 tag / Release。tarball 成员属主
   由 `build.mjs` 写成 root（`--owner=0 --group=0`），避免记下 CI runner 的 uid。
 

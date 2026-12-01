@@ -12,11 +12,11 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 > 修复 1 处 CI 首步阻断 —— 当时缺 `pnpm-lock.yaml`，裁决 28）。`pnpm-lock.yaml`、
 > `LICENSE`、`NOTICE` 现已在仓库中。软件版本是 0.1.0。
 >
-> **还没有 GitHub Release**（没有 `v*` tag）。`.github/workflows/release.yml`
-> 会在推送 `v*` tag 或手动运行时构建 4 个 `.deb`、4 个 tarball 和 `SHA256SUMS`，
-> 再执行 `gh release create`。在那之前，在线安装脚本会明确失败并提示本地构建；
-> 它不会创建 tag，也不会发布 Release。CI（`.github/workflows/ci.yml`）负责构建
-> 安装包并检查安装脚本。
+> `.github/workflows/release.yml` 会在推送 `v*` tag 或手动运行时构建 4 个
+> `.deb`、4 个 tarball 和 `SHA256SUMS`，再执行 `gh release create`。安装脚本读取
+> 最新的稳定 Release，自己不会创建 tag，也不会发布 Release。如果还没有稳定
+> Release，在线安装会明确失败并提示本地构建。CI（`.github/workflows/ci.yml`）
+> 负责构建安装包并检查安装脚本。
 >
 > **变更 8/9**：动手前 7 条决策已定稿，遗留 2 项按推荐关闭 —— Node 作外部环境
 > （`Depends: nodejs (>= 18)`、不打包进 deb、不锁 22）+ 纯 JS 原子 JSON 账号库；
@@ -34,53 +34,74 @@ Debian 12 官方源的 Node 18.19.0 够用。Ubuntu 22.04 官方源是 12.22.9�
 会得到该 server 宿主机上的真实 shell，身份是非 root 用户 `cotfea`。
 
 安装程序**不会** enable 或 start systemd。请先在本机完成首次 setup，再配置反向代理
-（裁决 21）。`cotfea-server` 只听 `127.0.0.1:8081`。第一次成功的
+（裁决 21）。`cotfea-server` 只听 `127.0.0.1:8081`。`cotfea-client` 默认听
+`0.0.0.0:8080`；首次 setup 请打开 `http://127.0.0.1:8080`。第一次成功的
 `POST /setup/admin` 会把该请求的 Origin 写成唯一允许的来源，所以顺序是：
 
-1. 你决定启动两个服务的时机。
+1. 你决定启动已安装的服务的时机。
 2. 打开 `http://127.0.0.1:8080`，server 地址填 `http://127.0.0.1:8081`，完成初始化。
 3. 确认完成之后，才用反向代理把 server 暴露出去。
 
 ### 从 GitHub Release 安装
 
 [`install.sh`](install.sh) 读取本仓库最新的稳定 Release，通过 HTTPS 下载本机架构的
-`cotfea-server` 和 `cotfea-client`，并对照该 Release 的 `SHA256SUMS` 校验。
-有 `dpkg` 时安装两个 `.deb`。没有 `dpkg` 时，把两个 tarball 解到 `/`。
-这两个压缩包是软件包的目录树（固定路径、`cotfea` 用户和 systemd），不是可搬到
-家目录的前缀，因此没有 `~/.local` 安装。
+安装包，并对照该 Release 的 `SHA256SUMS` 校验每一个实际安装的文件。不写包名时，
+同时安装 `cotfea-server` 和 `cotfea-client`。有 `dpkg` 时安装 `.deb`。没有
+`dpkg` 时，把 tarball 解到 `/`。这些压缩包是软件包的目录树（固定路径、`cotfea`
+用户和 systemd），不是可搬到家目录的前缀，因此没有 `~/.local` 安装。
 
-**目前还没有发布 Release。** 在发布之前，下面的命令会失败，并说明如何本地构建。
-它不会创建 tag，也不会创建 GitHub Release。
+脚本不会创建 tag，也不会创建 GitHub Release。如果还没有稳定 Release，
+下面的命令会失败，并说明如何本地构建。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client
 ```
+
+`server` 只安装 `cotfea-server`。`client` 只安装 `cotfea-client`。两个名字都写，
+或者都不写，就是安装两个包。没被选中的包不会下载，Release 里也可以没有它。
+`--online`、`--local`、`--download`、`--arch` 都能带这个选择（`--server` 和
+`--client` 是同一种写法）。
 
 只下载、不安装：
 
 ```sh
 ./install.sh --download
+./install.sh --download server
 ```
+
+`--download server` 会保存 `SHA256SUMS`，以及该架构的 server `.deb` 和
+`.tar.gz`，不会下载 client 的文件。
 
 ### 安装已经构建好的包
 
-这条路径不访问 GitHub，本地构建用的就是它。目录里要有 `SHA256SUMS`，以及本架构的
-两个 `.deb`（`cotfea-server_<version>_<arch>.deb` 和
-`cotfea-client_<version>_<arch>.deb`）。
+这条路径不访问 GitHub，本地构建用的就是它。目录里要有 `SHA256SUMS`。一次安装
+两个包时，还要有本架构的两个 `.deb`（`cotfea-server_<version>_<arch>.deb` 和
+`cotfea-client_<version>_<arch>.deb`），而且两个版本必须一致。只装一个包时，
+目录里只要有那一个包，另一个可以不存在，也不会比较版本。
 
 ```sh
 sudo ./install.sh --local ./dist
 sudo ./install.sh ./dist amd64
+sudo ./install.sh --local ./dist client
+```
+
+`server` 和 `client` 不是目录名。目录真的叫 `server` 或 `client` 时，用
+`--local` 指明：
+
+```sh
+sudo ./install.sh --local server
 ```
 
 不带参数时，如果 `./dist` 这个目录存在，就安装它。要改走 GitHub，加上 `--online`。
-没有 `dpkg` 的机器会改用同一目录里匹配的一对 `.tar.gz`。
+没有 `dpkg` 的机器会改用同一目录里匹配的 `.tar.gz`。
 
 ## 本期交付内容
 
 - **两个独立 `.deb` 包**，server / client 分离：
-  - `cotfea-server` —— Node API，默认仅监听 `127.0.0.1:8081`，不托管前端
-  - `cotfea-client` —— Vue3 Web 桌面，监听 `:8080`，自带轻量静态服务与 unit
+  - `cotfea-server` —— Node API，默认仅监听 `127.0.0.1:8081`，不托管前端，不依赖 client 包
+  - `cotfea-client` —— Vue3 Web 桌面，默认监听 `0.0.0.0:8080`，自带轻量静态服务与 unit，不依赖 server 包
 - **首次初始化**：server 无用户时强制进入 `/setup` 创建管理员（用户名 + 密码哈希），
   初始化完成前其余 `/api/*` 全部拒绝。
 - **登录**：用户名 + 密码，**长期有效**的 Bearer token（无过期、无刷新，登出失效），

@@ -281,6 +281,11 @@ expect_ok "help" "$help_log" /bin/sh "$INSTALL" --help
 grep -F -q -- '--local' "$help_log" || fail "help missing --local" "$help_log"
 grep -F -q -- 'SHA256SUMS' "$help_log" || fail "help missing SHA256SUMS" "$help_log"
 grep -F -q -- 'not enabled' "$help_log" || fail "help missing systemd note" "$help_log"
+grep -F -q -- 'sh -s -- server' "$help_log" || fail "help missing server selector" "$help_log"
+grep -F -q -- 'sh -s -- client' "$help_log" || fail "help missing client selector" "$help_log"
+grep -F -q -- '0.0.0.0:8080' "$help_log" || fail "help missing client listen address" "$help_log"
+grep -F -q -- '127.0.0.1:8081' "$help_log" || fail "help missing server listen address" "$help_log"
+grep -F -q -- '--local server' "$help_log" || fail "help missing directory named server" "$help_log"
 
 empty=$WORKDIR/empty
 mkdir -p "$empty"
@@ -639,6 +644,410 @@ fi
 if grep -F -q 'curl: (22)' "$live_log"; then
   fail "live call printed a curl HTTP error" "$live_log"
 fi
+# --- package selector: server, client, or both (the default) ---
+
+only_server=$WORKDIR/only-server
+mkdir -p "$only_server"
+cp "$good/cotfea-server_0.2.0_${HOST}.deb" "$only_server/"
+(
+  cd "$only_server"
+  sha256sum "cotfea-server_0.2.0_${HOST}.deb" > SHA256SUMS
+)
+expect_fail "local server only does not need client" "root is required" "$WORKDIR/only-server.txt" \
+  /bin/sh "$INSTALL" --local "$only_server" --arch "$HOST" server
+grep -F -q "verified cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/only-server.txt" || fail "server-only did not verify server" "$WORKDIR/only-server.txt"
+if grep -F -q "verified cotfea-client" "$WORKDIR/only-server.txt"; then
+  fail "server-only verified a client package" "$WORKDIR/only-server.txt"
+fi
+grep -F -q "127.0.0.1:8081" "$WORKDIR/only-server.txt" || fail "server-only missing server address" "$WORKDIR/only-server.txt"
+grep -F -q "0.0.0.0:8080" "$WORKDIR/only-server.txt" || fail "server-only missing client listen address" "$WORKDIR/only-server.txt"
+grep -F -q "does not enable or start" "$WORKDIR/only-server.txt" || fail "server-only missing stopped-units note" "$WORKDIR/only-server.txt"
+
+expect_fail "local default still needs both debs" "no matching .deb pair" "$WORKDIR/only-server-both.txt" \
+  /bin/sh "$INSTALL" --local "$only_server" --arch "$HOST"
+
+only_client=$WORKDIR/only-client
+mkdir -p "$only_client"
+cp "$good/cotfea-client_0.2.0_${HOST}.deb" "$only_client/"
+(
+  cd "$only_client"
+  sha256sum "cotfea-client_0.2.0_${HOST}.deb" > SHA256SUMS
+)
+expect_fail "local client only does not need server" "root is required" "$WORKDIR/only-client.txt" \
+  /bin/sh "$INSTALL" --local "$only_client" client --arch "$HOST"
+grep -F -q "verified cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/only-client.txt" || fail "client-only did not verify client" "$WORKDIR/only-client.txt"
+if grep -F -q "verified cotfea-server" "$WORKDIR/only-client.txt"; then
+  fail "client-only verified a server package" "$WORKDIR/only-client.txt"
+fi
+grep -F -q "0.0.0.0:8080" "$WORKDIR/only-client.txt" || fail "client-only missing listen address" "$WORKDIR/only-client.txt"
+grep -F -q "127.0.0.1:8081" "$WORKDIR/only-client.txt" || fail "client-only missing server address" "$WORKDIR/only-client.txt"
+
+expect_fail "version mismatch ignored for server only" "root is required" "$WORKDIR/ver-server.txt" \
+  /bin/sh "$INSTALL" --local "$mismatch_ver" --arch "$HOST" --server
+grep -F -q "verified cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/ver-server.txt" || fail "server selector did not verify its deb" "$WORKDIR/ver-server.txt"
+if grep -F -q "does not match" "$WORKDIR/ver-server.txt"; then
+  fail "server-only applied the both-packages version check" "$WORKDIR/ver-server.txt"
+fi
+
+expect_fail "version mismatch ignored for client only" "root is required" "$WORKDIR/ver-client.txt" \
+  /bin/sh "$INSTALL" --local "$mismatch_ver" --client --arch "$HOST"
+grep -F -q "verified cotfea-client_0.9.0_${HOST}.deb" "$WORKDIR/ver-client.txt" || fail "client selector did not verify its deb" "$WORKDIR/ver-client.txt"
+if grep -F -q "does not match" "$WORKDIR/ver-client.txt"; then
+  fail "client-only applied the both-packages version check" "$WORKDIR/ver-client.txt"
+fi
+
+expect_fail "naming both still checks versions" "does not match" "$WORKDIR/ver-both.txt" \
+  /bin/sh "$INSTALL" --local "$mismatch_ver" --arch "$HOST" server client
+
+bad_server=$WORKDIR/bad-server-good-client
+mkdir -p "$bad_server"
+printf 'tampered\n' > "$bad_server/cotfea-server_0.2.0_${HOST}.deb"
+cp "$good/cotfea-client_0.2.0_${HOST}.deb" "$bad_server/"
+(
+  cd "$bad_server"
+  sha256sum "cotfea-client_0.2.0_${HOST}.deb" > SHA256SUMS
+)
+printf '%s\n' "0000000000000000000000000000000000000000000000000000000000000000  cotfea-server_0.2.0_${HOST}.deb" >> "$bad_server/SHA256SUMS"
+expect_fail "client selector ignores a bad server checksum" "root is required" "$WORKDIR/bad-server-client.txt" \
+  /bin/sh "$INSTALL" --local "$bad_server" --arch "$HOST" client
+grep -F -q "verified cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/bad-server-client.txt" || fail "client selector skipped its own checksum" "$WORKDIR/bad-server-client.txt"
+if grep -F -q "checksum mismatch" "$WORKDIR/bad-server-client.txt"; then
+  fail "client selector checked the server package" "$WORKDIR/bad-server-client.txt"
+fi
+expect_fail "both packages still reject a bad server checksum" "checksum mismatch" "$WORKDIR/bad-server-both.txt" \
+  /bin/sh "$INSTALL" --local "$bad_server" --arch "$HOST"
+
+expect_fail "selector does not skip the cross-arch refusal" "refusing to install" "$WORKDIR/cross-server.txt" \
+  /bin/sh "$INSTALL" --local "$good" --arch "$OTHER" server
+
+: > "$WORKDIR/dpkg-node-server.log"
+expect_fail "server selector still requires node" "Node.js >= 18 is not installed" "$WORKDIR/node-server.txt" \
+  env PATH="$stub:/usr/bin:/bin" DPKG_LOG="$WORKDIR/dpkg-node-server.log" HOST_ARCH="$HOST" \
+  /bin/sh "$INSTALL" --local "$good" --arch "$HOST" server
+if grep -F -q -- '-i ' "$WORKDIR/dpkg-node-server.log"; then
+  fail "server selector with missing node invoked dpkg -i" "$WORKDIR/node-server.txt"
+fi
+
+named=$WORKDIR/literal-server
+mkdir -p "$named/server"
+cp "$good/cotfea-server_0.2.0_${HOST}.deb" "$named/server/"
+cp "$good/cotfea-client_0.2.0_${HOST}.deb" "$named/server/"
+(
+  cd "$named/server"
+  sha256sum "cotfea-server_0.2.0_${HOST}.deb" "cotfea-client_0.2.0_${HOST}.deb" > SHA256SUMS
+)
+: > "$WORKDIR/curl-literal.log"
+expect_fail "bare server is not a directory" "no published GitHub Release" "$WORKDIR/bare-server.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-literal.log" CURL_MODE=404 \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" server' sh "$named" "$INSTALL"
+if grep -F -q "using server" "$WORKDIR/bare-server.txt"; then
+  fail "bare server was used as a directory" "$WORKDIR/bare-server.txt"
+fi
+if grep -F -q "verified cotfea-server" "$WORKDIR/bare-server.txt"; then
+  fail "bare server installed the directory named server" "$WORKDIR/bare-server.txt"
+fi
+: > "$WORKDIR/curl-local-named.log"
+expect_fail "--local server is that directory" "root is required" "$WORKDIR/local-named.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-local-named.log" CURL_MODE=404 \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --local server --arch "$3"' sh "$named" "$INSTALL" "$HOST"
+grep -F -q "using server" "$WORKDIR/local-named.txt" || fail "--local server did not use the directory" "$WORKDIR/local-named.txt"
+grep -F -q "verified cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/local-named.txt" || fail "--local server did not verify server" "$WORKDIR/local-named.txt"
+grep -F -q "verified cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/local-named.txt" || fail "--local server did not install both by default" "$WORKDIR/local-named.txt"
+if [ -s "$WORKDIR/curl-local-named.log" ]; then
+  fail "--local server contacted GitHub" "$WORKDIR/local-named.txt"
+fi
+
+client_in_server=$WORKDIR/client-in-server
+mkdir -p "$client_in_server/server"
+cp "$good/cotfea-client_0.2.0_${HOST}.deb" "$client_in_server/server/"
+(
+  cd "$client_in_server/server"
+  sha256sum "cotfea-client_0.2.0_${HOST}.deb" > SHA256SUMS
+)
+expect_fail "--local server client installs client from that directory" "root is required" "$WORKDIR/local-server-client.txt" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --local server client --arch "$3"' sh "$client_in_server" "$INSTALL" "$HOST"
+grep -F -q "using server" "$WORKDIR/local-server-client.txt" || fail "--local server client lost the directory" "$WORKDIR/local-server-client.txt"
+grep -F -q "verified cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/local-server-client.txt" || fail "--local server client did not verify client" "$WORKDIR/local-server-client.txt"
+if grep -F -q "verified cotfea-server" "$WORKDIR/local-server-client.txt"; then
+  fail "--local server client also required the server package" "$WORKDIR/local-server-client.txt"
+fi
+
+: > "$WORKDIR/curl-impl-server.log"
+expect_fail "implicit ./dist with server selector" "not contacting GitHub" "$WORKDIR/impl-server.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-impl-server.log" CURL_MODE=404 \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" server' sh "$impl" "$INSTALL"
+grep -F -q "verified cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/impl-server.txt" || fail "implicit dist server selector missed the server deb" "$WORKDIR/impl-server.txt"
+if grep -F -q "verified cotfea-client" "$WORKDIR/impl-server.txt"; then
+  fail "implicit dist server selector verified the client" "$WORKDIR/impl-server.txt"
+fi
+if [ -s "$WORKDIR/curl-impl-server.log" ]; then
+  fail "implicit dist server selector contacted GitHub" "$WORKDIR/impl-server.txt"
+fi
+
+: > "$WORKDIR/curl-online-server.log"
+expect_fail "online server verifies only the server deb" "root is required" "$WORKDIR/online-server.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-online-server.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3" server' sh "$empty" "$INSTALL" "$HOST"
+grep -F -q "verified cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/online-server.txt" || fail "online server did not verify server" "$WORKDIR/online-server.txt"
+if grep -F -q "verified cotfea-client" "$WORKDIR/online-server.txt"; then
+  fail "online server verified the client" "$WORKDIR/online-server.txt"
+fi
+if grep -F -q "cotfea-client_0.1.0_${HOST}.deb" "$WORKDIR/curl-online-server.log"; then
+  fail "online server downloaded the client deb" "$WORKDIR/online-server.txt"
+fi
+online_server_calls=$(wc -l < "$WORKDIR/curl-online-server.log" | tr -d ' ')
+if [ "$online_server_calls" -ne 3 ]; then
+  fail "expected 3 HTTPS fetches (API, sums, server deb), got $online_server_calls" "$WORKDIR/online-server.txt"
+fi
+assert_https_curl "$WORKDIR/curl-online-server.log"
+
+: > "$WORKDIR/curl-online-client.log"
+expect_fail "online client verifies only the client deb" "root is required" "$WORKDIR/online-client.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-online-client.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --arch "$3" --client --online' sh "$empty" "$INSTALL" "$HOST"
+grep -F -q "verified cotfea-client_0.1.0_${HOST}.deb" "$WORKDIR/online-client.txt" || fail "online client did not verify client" "$WORKDIR/online-client.txt"
+if grep -F -q "cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/curl-online-client.log"; then
+  fail "online client downloaded the server deb" "$WORKDIR/online-client.txt"
+fi
+online_client_calls=$(wc -l < "$WORKDIR/curl-online-client.log" | tr -d ' ')
+if [ "$online_client_calls" -ne 3 ]; then
+  fail "expected 3 HTTPS fetches (API, sums, client deb), got $online_client_calls" "$WORKDIR/online-client.txt"
+fi
+assert_https_curl "$WORKDIR/curl-online-client.log"
+
+: > "$WORKDIR/curl-online-both.log"
+expect_fail "server client online is both packages" "root is required" "$WORKDIR/online-both.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-online-both.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3" server client' sh "$empty" "$INSTALL" "$HOST"
+grep -F -q "verified cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/online-both.txt" || fail "both selectors missed the server deb" "$WORKDIR/online-both.txt"
+grep -F -q "verified cotfea-client_0.1.0_${HOST}.deb" "$WORKDIR/online-both.txt" || fail "both selectors missed the client deb" "$WORKDIR/online-both.txt"
+online_both_calls=$(wc -l < "$WORKDIR/curl-online-both.log" | tr -d ' ')
+if [ "$online_both_calls" -ne 4 ]; then
+  fail "expected 4 HTTPS fetches for both selectors, got $online_both_calls" "$WORKDIR/online-both.txt"
+fi
+
+server_only_fix=$WORKDIR/server-only-fix
+mkdir -p "$server_only_fix"
+cp "$online_fix/cotfea-server_0.1.0_${HOST}.deb" "$server_only_fix/"
+cp "$online_fix/cotfea-server_0.1.0_${HOST}.tar.gz" "$server_only_fix/"
+(
+  cd "$server_only_fix"
+  sha256sum cotfea-server_0.1.0_${HOST}.deb cotfea-server_0.1.0_${HOST}.tar.gz > SHA256SUMS
+)
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const dir = process.argv[1];
+  const names = fs.readdirSync(dir).filter((name) => name !== "release.json");
+  const assets = names.map((name) => ({
+    name,
+    browser_download_url: "https://example.invalid/" + name,
+  }));
+  fs.writeFileSync(path.join(dir, "release.json"), JSON.stringify({
+    tag_name: "v0.1.0",
+    assets,
+  }));
+' "$server_only_fix"
+: > "$WORKDIR/curl-partial.log"
+expect_fail "online server does not require the client asset" "root is required" "$WORKDIR/partial-server.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-partial.log" CURL_MODE=ok CURL_FIXTURE="$server_only_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3" server' sh "$empty" "$INSTALL" "$HOST"
+grep -F -q "verified cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/partial-server.txt" || fail "partial release server was not verified" "$WORKDIR/partial-server.txt"
+assert_https_curl "$WORKDIR/curl-partial.log"
+: > "$WORKDIR/curl-partial-both.log"
+expect_fail "online both still requires the client asset" "has no" "$WORKDIR/partial-both.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-partial-both.log" CURL_MODE=ok CURL_FIXTURE="$server_only_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3"' sh "$empty" "$INSTALL" "$HOST"
+if grep -F -q "cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/curl-partial-both.log"; then
+  fail "missing client asset still downloaded the server deb" "$WORKDIR/partial-both.txt"
+fi
+
+: > "$WORKDIR/curl-dl-server.log"
+dl_server=$WORKDIR/download-server
+mkdir -p "$dl_server"
+expect_ok "download server without root" "$WORKDIR/download-server.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-dl-server.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --download server --arch "$3"' sh "$dl_server" "$INSTALL" "$HOST"
+[ -f "$dl_server/cotfea-server_0.1.0_${HOST}.deb" ] || fail "download server missed the deb" "$WORKDIR/download-server.txt"
+[ -f "$dl_server/cotfea-server_0.1.0_${HOST}.tar.gz" ] || fail "download server missed the tarball" "$WORKDIR/download-server.txt"
+[ -f "$dl_server/SHA256SUMS" ] || fail "download server missed SHA256SUMS" "$WORKDIR/download-server.txt"
+if [ -f "$dl_server/cotfea-client_0.1.0_${HOST}.deb" ] || [ -f "$dl_server/cotfea-client_0.1.0_${HOST}.tar.gz" ]; then
+  fail "download server saved a client file" "$WORKDIR/download-server.txt"
+fi
+if grep -F -q "cotfea-client_" "$WORKDIR/curl-dl-server.log"; then
+  fail "download server fetched a client file" "$WORKDIR/download-server.txt"
+fi
+(
+  cd "$dl_server"
+  grep -F 'cotfea-server_' SHA256SUMS > server-sums
+  sha256sum -c server-sums
+)
+dl_server_calls=$(wc -l < "$WORKDIR/curl-dl-server.log" | tr -d ' ')
+if [ "$dl_server_calls" -ne 4 ]; then
+  fail "expected 4 HTTPS fetches for download server (API, sums, deb, tar), got $dl_server_calls" "$WORKDIR/download-server.txt"
+fi
+assert_https_curl "$WORKDIR/curl-dl-server.log"
+if grep -F -q "installed both packages" "$WORKDIR/download-server.txt" || grep -F -q "installed cotfea-server with dpkg" "$WORKDIR/download-server.txt"; then
+  fail "download server installed a package" "$WORKDIR/download-server.txt"
+fi
+
+dl_client=$WORKDIR/download-client
+mkdir -p "$dl_client"
+: > "$WORKDIR/curl-dl-client.log"
+expect_ok "download client without root" "$WORKDIR/download-client.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-dl-client.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --arch "$3" --download --client' sh "$dl_client" "$INSTALL" "$HOST"
+[ -f "$dl_client/cotfea-client_0.1.0_${HOST}.deb" ] || fail "download client missed the deb" "$WORKDIR/download-client.txt"
+[ -f "$dl_client/cotfea-client_0.1.0_${HOST}.tar.gz" ] || fail "download client missed the tarball" "$WORKDIR/download-client.txt"
+[ -f "$dl_client/SHA256SUMS" ] || fail "download client missed SHA256SUMS" "$WORKDIR/download-client.txt"
+if [ -f "$dl_client/cotfea-server_0.1.0_${HOST}.deb" ] || [ -f "$dl_client/cotfea-server_0.1.0_${HOST}.tar.gz" ]; then
+  fail "download client saved a server file" "$WORKDIR/download-client.txt"
+fi
+(
+  cd "$dl_client"
+  grep -F 'cotfea-client_' SHA256SUMS > client-sums
+  sha256sum -c client-sums
+)
+assert_https_curl "$WORKDIR/curl-dl-client.log"
+
+dl_repeat=$WORKDIR/download-repeat
+mkdir -p "$dl_repeat"
+expect_ok "repeated server selector stays server-only" "$WORKDIR/download-repeat.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-dl-repeat.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --download server server --arch "$3"' sh "$dl_repeat" "$INSTALL" "$HOST"
+if [ -f "$dl_repeat/cotfea-client_0.1.0_${HOST}.deb" ]; then
+  fail "repeated server selector saved the client deb" "$WORKDIR/download-repeat.txt"
+fi
+
+dl_both=$WORKDIR/download-both-names
+mkdir -p "$dl_both"
+expect_ok "download server client saves both" "$WORKDIR/download-both.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-dl-both.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --download --arch "$3" server client' sh "$dl_both" "$INSTALL" "$HOST"
+for name in \
+  "cotfea-server_0.1.0_${HOST}.deb" \
+  "cotfea-client_0.1.0_${HOST}.deb" \
+  "cotfea-server_0.1.0_${HOST}.tar.gz" \
+  "cotfea-client_0.1.0_${HOST}.tar.gz" \
+  SHA256SUMS
+do
+  [ -f "$dl_both/$name" ] || fail "download server client did not save $name" "$WORKDIR/download-both.txt"
+done
+(
+  cd "$dl_both"
+  sha256sum -c SHA256SUMS
+)
+
+: > "$WORKDIR/curl-online-ignore-client.log"
+expect_fail "online client ignores ./dist" "no published GitHub Release" "$WORKDIR/ignore-client.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-online-ignore-client.log" CURL_MODE=404 \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online client' sh "$online_ignore" "$INSTALL"
+if grep -F -q "using ./dist" "$WORKDIR/ignore-client.txt"; then
+  fail "--online client used ./dist" "$WORKDIR/ignore-client.txt"
+fi
+
+server_tar_only=$WORKDIR/server-tar-only
+mkdir -p "$server_tar_only"
+cp "$tar_dir/cotfea-server_0.1.0_${HOST}.tar.gz" "$server_tar_only/"
+(
+  cd "$server_tar_only"
+  sha256sum "cotfea-server_0.1.0_${HOST}.tar.gz" > SHA256SUMS
+)
+expect_fail "tarball server only does not need the client archive" "root is required" "$WORKDIR/tar-server.txt" \
+  env PATH="$nodpkg" \
+  /bin/sh "$INSTALL" --local "$server_tar_only" --arch "$HOST" server
+grep -F -q "dpkg is not available" "$WORKDIR/tar-server.txt" || fail "server tarball path did not explain dpkg" "$WORKDIR/tar-server.txt"
+grep -F -q "verified cotfea-server_0.1.0_${HOST}.tar.gz" "$WORKDIR/tar-server.txt" || fail "server tarball was not verified" "$WORKDIR/tar-server.txt"
+if grep -F -q "verified cotfea-client" "$WORKDIR/tar-server.txt"; then
+  fail "server tarball path verified a client archive" "$WORKDIR/tar-server.txt"
+fi
+if [ -e /usr/lib/cotfea-server/server.mjs ] || [ -e /usr/bin/cotfea-service ]; then
+  fail "server-only tarball wrote to / without root"
+fi
+
+expect_fail "tarball default still needs both archives" "no matching .tar.gz pair" "$WORKDIR/tar-server-both.txt" \
+  env PATH="$nodpkg" \
+  /bin/sh "$INSTALL" --local "$server_tar_only" --arch "$HOST"
+
+expect_fail "client selector does not inspect the other archive" "root is required" "$WORKDIR/tar-client-ignore.txt" \
+  env PATH="$nodpkg" \
+  /bin/sh "$INSTALL" --local "$bad_dir" --arch "$HOST" client
+if grep -F -q "refusing archive path" "$WORKDIR/tar-client-ignore.txt"; then
+  fail "client selector rejected the unselected server archive" "$WORKDIR/tar-client-ignore.txt"
+fi
+grep -F -q "verified cotfea-client_0.1.0_${HOST}.tar.gz" "$WORKDIR/tar-client-ignore.txt" || fail "client selector skipped its tarball" "$WORKDIR/tar-client-ignore.txt"
+if [ -e "$WORKDIR/escaped" ] || [ -e /tmp/escaped ]; then
+  fail "unselected archive escaped while selecting client"
+fi
+
+expect_fail "server selector still rejects a dotdot archive" "refusing archive path with .." "$WORKDIR/tar-server-dotdot.txt" \
+  env PATH="$nodpkg" \
+  /bin/sh "$INSTALL" --local "$bad_dir" --arch "$HOST" server
+
+expect_fail "server selector still rejects a symlink archive" "refusing symlink" "$WORKDIR/tar-server-link.txt" \
+  env PATH="$nodpkg" \
+  /bin/sh "$INSTALL" --local "$link_dir" --arch "$HOST" --server
+
+: > "$WORKDIR/dpkg-sudo-server.log"
+: > "$WORKDIR/systemctl-sudo-server.log"
+: > "$WORKDIR/apt-sudo-server.log"
+expect_ok "stub dpkg installs server only and does not start systemd" "$WORKDIR/sudo-server.txt" \
+  sudo -n env PATH="$sysbin:$ORIG_PATH" \
+    DPKG_LOG="$WORKDIR/dpkg-sudo-server.log" \
+    SYSTEMCTL_LOG="$WORKDIR/systemctl-sudo-server.log" \
+    APT_LOG="$WORKDIR/apt-sudo-server.log" \
+    HOST_ARCH="$HOST" \
+    /bin/sh "$INSTALL" --local "$good" --arch "$HOST" server
+grep -F -q "installed cotfea-server with dpkg" "$WORKDIR/sudo-server.txt" || fail "server dpkg success text missing" "$WORKDIR/sudo-server.txt"
+grep -F -q "does not enable or start" "$WORKDIR/sudo-server.txt" || fail "server install missing stopped-units note" "$WORKDIR/sudo-server.txt"
+grep -F -q "127.0.0.1:8081" "$WORKDIR/sudo-server.txt" || fail "server install missing listen address" "$WORKDIR/sudo-server.txt"
+grep -F -q "0.0.0.0:8080" "$WORKDIR/sudo-server.txt" || fail "server install missing client listen address" "$WORKDIR/sudo-server.txt"
+if grep -F -q "enable --now cotfea-server cotfea-client" "$WORKDIR/sudo-server.txt"; then
+  fail "server-only install told the user to start both units" "$WORKDIR/sudo-server.txt"
+fi
+grep -F -q -- "-i " "$WORKDIR/dpkg-sudo-server.log" || fail "server-only dpkg -i was not invoked" "$WORKDIR/sudo-server.txt"
+grep -F -q "cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo-server.log" || fail "server deb not passed to dpkg" "$WORKDIR/sudo-server.txt"
+if grep -F -q "cotfea-client_" "$WORKDIR/dpkg-sudo-server.log"; then
+  fail "server-only dpkg was given the client package" "$WORKDIR/sudo-server.txt"
+fi
+if [ -s "$WORKDIR/systemctl-sudo-server.log" ]; then
+  fail "server-only install invoked systemctl" "$WORKDIR/sudo-server.txt"
+fi
+if [ -s "$WORKDIR/apt-sudo-server.log" ]; then
+  fail "successful server dpkg still called apt-get" "$WORKDIR/sudo-server.txt"
+fi
+
+: > "$WORKDIR/dpkg-sudo-client.log"
+: > "$WORKDIR/systemctl-sudo-client.log"
+: > "$WORKDIR/apt-sudo-client.log"
+expect_ok "stub dpkg installs client only and does not start systemd" "$WORKDIR/sudo-client.txt" \
+  sudo -n env PATH="$sysbin:$ORIG_PATH" \
+    DPKG_LOG="$WORKDIR/dpkg-sudo-client.log" \
+    SYSTEMCTL_LOG="$WORKDIR/systemctl-sudo-client.log" \
+    APT_LOG="$WORKDIR/apt-sudo-client.log" \
+    HOST_ARCH="$HOST" \
+    /bin/sh "$INSTALL" --local "$good" --arch "$HOST" client
+grep -F -q "installed cotfea-client with dpkg" "$WORKDIR/sudo-client.txt" || fail "client dpkg success text missing" "$WORKDIR/sudo-client.txt"
+grep -F -q "does not enable or start" "$WORKDIR/sudo-client.txt" || fail "client install missing stopped-units note" "$WORKDIR/sudo-client.txt"
+grep -F -q "0.0.0.0:8080" "$WORKDIR/sudo-client.txt" || fail "client install missing listen address" "$WORKDIR/sudo-client.txt"
+grep -F -q "127.0.0.1:8081" "$WORKDIR/sudo-client.txt" || fail "client install missing server address" "$WORKDIR/sudo-client.txt"
+if grep -F -q "enable --now cotfea-server cotfea-client" "$WORKDIR/sudo-client.txt"; then
+  fail "client-only install told the user to start both units" "$WORKDIR/sudo-client.txt"
+fi
+if grep -F -q "cotfea-service status" "$WORKDIR/sudo-client.txt"; then
+  fail "client-only install offered the server helper" "$WORKDIR/sudo-client.txt"
+fi
+grep -F -q "cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo-client.log" || fail "client deb not passed to dpkg" "$WORKDIR/sudo-client.txt"
+if grep -F -q "cotfea-server_" "$WORKDIR/dpkg-sudo-client.log"; then
+  fail "client-only dpkg was given the server package" "$WORKDIR/sudo-client.txt"
+fi
+if [ -s "$WORKDIR/systemctl-sudo-client.log" ]; then
+  fail "client-only install invoked systemctl" "$WORKDIR/sudo-client.txt"
+fi
+if [ -s "$WORKDIR/apt-sudo-client.log" ]; then
+  fail "successful client dpkg still called apt-get" "$WORKDIR/sudo-client.txt"
+fi
+
 if grep -F -q "no published GitHub Release" "$live_log"; then
   printf 'ok live API has no release\n'
 elif grep -F -q "rate limit" "$live_log"; then

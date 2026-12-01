@@ -15,13 +15,13 @@ and administered entirely from a browser.
 > `pnpm-lock.yaml`, decision 28). `pnpm-lock.yaml`, `LICENSE`, and `NOTICE` are
 > committed. The software version is 0.1.0.
 >
-> **No GitHub Release is published yet** (there is no `v*` tag).
 > `.github/workflows/release.yml` builds four `.deb` packages, four tarballs,
 > and `SHA256SUMS` when a `v*` tag is pushed or the workflow is run manually,
-> then runs `gh release create`. Until that release exists, the online installer
-> exits with an error and tells you to build locally. It does not create a tag
-> or a release. CI (`.github/workflows/ci.yml`) builds the packages and runs
-> the install-script checks.
+> then runs `gh release create`. The installer reads the latest stable release
+> and does not create a tag or a release itself. If none has been published, it
+> exits with an error and tells you to build locally. CI
+> (`.github/workflows/ci.yml`) builds the packages and runs the install-script
+> checks.
 >
 > **Change 8/9**: the seven pre-implementation decisions are recorded and the two
 > open items are settled — Node is an external dependency (`Depends: nodejs (>= 18)`,
@@ -42,58 +42,86 @@ Logging in gives a real shell on the server host as the non-root user `cotfea`.
 
 The installer does **not** enable or start systemd. Finish first-time setup on
 this machine before any reverse proxy (decision 21). `cotfea-server` listens
-on `127.0.0.1:8081` only. The first successful `POST /setup/admin` stores that
-request's Origin as the only allowed origin, so the order is:
+on `127.0.0.1:8081` only. `cotfea-client` listens on `0.0.0.0:8080` by default;
+use `http://127.0.0.1:8080` for first-time setup. The first successful
+`POST /setup/admin` stores that request's Origin as the only allowed origin,
+so the order is:
 
-1. Start the two services when you choose to.
+1. Start the service or services you installed, when you choose to.
 2. Open `http://127.0.0.1:8080` and complete setup against `http://127.0.0.1:8081`.
 3. Only then publish the server through a reverse proxy.
 
 ### From a GitHub Release
 
 [`install.sh`](install.sh) reads the latest stable release of this repository,
-downloads this machine's `cotfea-server` and `cotfea-client` packages over
-HTTPS, and checks them against that release's `SHA256SUMS`. On Debian or
-Ubuntu it installs the two `.deb` packages. Without `dpkg`, it unpacks the
-two tarballs onto `/`. Those archives are the package directory trees (fixed
-paths, the `cotfea` user, and systemd), not a portable prefix, so there is
-no install under `~/.local`.
+downloads this machine's packages over HTTPS, and checks every file it
+installs against that release's `SHA256SUMS`. With no package name it
+installs both `cotfea-server` and `cotfea-client`. On Debian or Ubuntu it
+installs the `.deb` packages. Without `dpkg`, it unpacks the tarballs onto
+`/`. Those archives are the package directory trees (fixed paths, the
+`cotfea` user, and systemd), not a portable prefix, so there is no install
+under `~/.local`.
 
-**No release is published yet.** Until one exists, the command fails and
-prints how to build locally. It does not create a tag or a GitHub Release.
+The script does not create a tag or a GitHub Release. If no stable release
+has been published, the command fails and tells you to build locally.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
+curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client
 ```
+
+`server` installs only `cotfea-server`. `client` installs only
+`cotfea-client`. Naming both, or naming neither, installs both packages.
+The other package is not downloaded and does not need to be in the release.
+The same words work with `--online`, `--local`, `--download`, and `--arch`
+(`--server` and `--client` are the same selectors).
 
 Save the checksummed packages without installing them:
 
 ```sh
 ./install.sh --download
+./install.sh --download server
 ```
+
+`--download server` saves `SHA256SUMS` plus that architecture's server
+`.deb` and `.tar.gz`. It does not download the client files.
 
 ### From packages you already have
 
 This path does not contact GitHub. It is what a local build uses. The
-directory must contain `SHA256SUMS` plus the two `.deb` packages for this
-architecture (`cotfea-server_<version>_<arch>.deb` and
-`cotfea-client_<version>_<arch>.deb`).
+directory must contain `SHA256SUMS`. Installing both packages also needs
+the two `.deb` files for this architecture
+(`cotfea-server_<version>_<arch>.deb` and
+`cotfea-client_<version>_<arch>.deb`). Those two versions must match.
+Installing one package needs only that package; the other file can be absent,
+and the version check is skipped.
 
 ```sh
 sudo ./install.sh --local ./dist
 sudo ./install.sh ./dist amd64
+sudo ./install.sh --local ./dist client
+```
+
+`server` and `client` are not directory names. A directory that is literally
+named `server` or `client` is selected with `--local`:
+
+```sh
+sudo ./install.sh --local server
 ```
 
 With no arguments, an existing `./dist` directory is installed the same way.
 Pass `--online` to ignore it and use GitHub instead. On a machine without
-`dpkg`, the same directory's matching `.tar.gz` pair is used.
+`dpkg`, the same directory's matching `.tar.gz` files are used.
 
 ## What this release delivers
 
 - **Two independent `.deb` packages**, client/server separated:
-  - `cotfea-server` — Node API on `127.0.0.1:8081`, no front-end hosting
-  - `cotfea-client` — Vue3 Web Desktop on `:8080` with its own lightweight
-    static service and unit
+  - `cotfea-server` — Node API on `127.0.0.1:8081` only, no front-end hosting.
+    It does not depend on the client package.
+  - `cotfea-client` — Vue3 Web Desktop. The package listens on `0.0.0.0:8080`
+    by default, with its own lightweight static service and unit. It does not
+    depend on the server package.
 - **First-run setup**: a server with no user forces creation of an administrator
   (username + hashed password) at `/setup`; all other `/api/*` are rejected
   until initialization completes.

@@ -526,6 +526,21 @@
   不自动启动服务、裁决 21）没有改。
 - **仍未发布 GitHub Release，也没有打 `v*` tag。**
 
+## 2026-12-01 · install.sh 可只装 server 或只装 client
+
+- `install.sh` 增加包选择器：`server` / `client`（等同 `--server` / `--client`）。
+  不写，或两个都写，仍安装或下载两个包。在线、`--local`、`--download`、`--arch`
+  都生效。只校验并下载被选中的文件；另一个包可以不存在。两包版本必须一致的检查
+  只在同时安装时做。
+- `server` / `client` 单独出现时不是目录名。目录确实叫这个名字时仍用
+  `--local server` / `--local client`。
+- 安装后的说明按实际安装的包来写：server 只听 `127.0.0.1:8081`，client 默认听
+  `0.0.0.0:8080`。仍要求 Node.js >= 18，仍不 enable / start systemd。
+- 冻结决策未改：两个独立 deb、Node 外部环境、裁决 21 的 setup 顺序、不自动启动。
+  根 README 双语、`delivery-plan.md` §3.8 与 `scripts/test-install.sh` 已同步。
+- 本次改动不创建 tag，也不发布 GitHub Release。在线安装仍然只读取已有的稳定 Release；
+  如果当时没有稳定 Release，命令会失败并提示本地构建。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
