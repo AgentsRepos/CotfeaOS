@@ -23,9 +23,9 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > packaging / scripts / CI / `install.sh` / `Taskfile.yml` 均已写入），
 > **Phase 4 静态一致性审查通过**（裁决 25~27 修正全部核验、跨文件契约闭合；
 > 复审另发现并修复 1 处 CI 首步阻断，见变更 16 / 裁决 28）。
-> `pnpm-lock.yaml`、`LICENSE`、`NOTICE` 已在仓库中。**还没有 GitHub Release**
-> （没有 `v*` tag）。在线 `install.sh` 在 Release 出现之前会明确失败并提示本地构建，
-> 不会自己打 tag 或发布。CI 仍是构建、冒烟和安装脚本检查的验证入口。
+> `pnpm-lock.yaml`、`LICENSE`、`NOTICE` 已在仓库中。在线 `install.sh` 只读取已有的
+> 稳定 GitHub Release，不会自己打 tag 或发布。如果当时没有稳定 Release，它会明确失败
+> 并提示本地构建。CI 仍是构建、冒烟和安装脚本检查的验证入口。
 >
 > **变更 14 / 裁决 25~27**：本期不做版本门禁（版本字段仅作架构预留）；
 > 全仓软件版本统一 `0.1.0`（`3.1` 是需求基线号）；client unit 用
@@ -117,8 +117,8 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 在 PATH，当时 pnpm 未安装（CI 用 corepack 启用）。
 
 > **2026-11-28：** 仓库已提交 `pnpm-lock.yaml`、`LICENSE` 与 `NOTICE`。上面那段说的是
-> 当时的工作站，不是现在的仓库。CI 可以构建安装包；**GitHub Release 仍未发布**。
-> 在线 `install.sh` 在 Release 出现之前会明确失败。
+> 当时的工作站，不是现在的仓库。CI 可以构建安装包。在线 `install.sh` 只读取已有的
+> 稳定 GitHub Release；如果当时没有，它会明确失败。它不会自己打 tag 或发布。
 
 > 本机 Node 22.22.2 是**开发环境事实**，不代表目标机：Debian 12 / Ubuntu 22.04
 > 官方源 `nodejs` 分别为 18.19.0 / 12.22.9，见 `decisions.md` §2.1。

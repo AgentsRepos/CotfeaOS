@@ -263,16 +263,19 @@ jobs:
           ## 在线安装
 
           本 Release 发布之后可以用一行命令安装（目标机需已有 Node.js >= 18）。
-          脚本从 GitHub 下载**本架构**的 \`cotfea-server\` 与 \`cotfea-client\`，只走 HTTPS，并对照上面的 \`SHA256SUMS\` 校验。有 \`dpkg\` 时安装 .deb；没有 \`dpkg\` 时才把两个 tar.gz 解到系统根目录。两种路径都**不** enable / start。
+          不带包名时，脚本从 GitHub 下载**本架构**的 \`cotfea-server\` 与 \`cotfea-client\`，只走 HTTPS，并对照上面的 \`SHA256SUMS\` 校验。\`server\` 或 \`client\` 只安装其中一个（另一个不会下载）。有 \`dpkg\` 时安装 .deb；没有 \`dpkg\` 时才把对应 tar.gz 解到系统根目录。两种路径都**不** enable / start。\`cotfea-server\` 只听 \`127.0.0.1:8081\`，\`cotfea-client\` 默认听 \`0.0.0.0:8080\`。
 
           \`\`\`sh
           curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+          curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
+          curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client
           \`\`\`
 
           已经在本地构建好的目录不访问 GitHub：
 
           \`\`\`sh
           sudo ./install.sh --local ./dist
+          sudo ./install.sh --local ./dist client
           \`\`\`
 
           ## 校验
