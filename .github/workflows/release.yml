@@ -260,6 +260,21 @@ jobs:
 
           每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22 三份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。
 
+          ## 在线安装
+
+          本 Release 发布之后可以用一行命令安装（目标机需已有 Node.js >= 18）。
+          脚本从 GitHub 下载**本架构**的 \`cotfea-server\` 与 \`cotfea-client\`，只走 HTTPS，并对照上面的 \`SHA256SUMS\` 校验。有 \`dpkg\` 时安装 .deb；没有 \`dpkg\` 时才把两个 tar.gz 解到系统根目录。两种路径都**不** enable / start。
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
+          \`\`\`
+
+          已经在本地构建好的目录不访问 GitHub：
+
+          \`\`\`sh
+          sudo ./install.sh --local ./dist
+          \`\`\`
+
           ## 校验
 
           \`\`\`
