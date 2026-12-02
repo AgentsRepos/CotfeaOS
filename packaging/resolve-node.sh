@@ -9,8 +9,10 @@
 # Order:
 #   1. COTFEA_NODE, if the operator set it (no fallback when it is unusable)
 #   2. the version manager's selected default (nvm, fnm, volta, asdf, nodenv, n)
-#   3. node on PATH, then /usr/local/bin and /usr/bin, when it is >= 18
-#   4. the newest nvm or fnm install that is still >= 18
+#   3. the newest nvm or fnm install that is still >= 18
+#   4. node on PATH, then /usr/local/bin and /usr/bin, when it is >= 18
+# A system node must not hide the user's own nvm/fnm install. systemd --user
+# puts /usr/local/bin on PATH even when the interactive shell uses nvm.
 
 node_ok() {
     bin=$1
@@ -206,8 +208,8 @@ cotfea_resolve_node() {
     asdf_node && return 0
     nodenv_node && return 0
     n_prefix_node && return 0
-    path_node && return 0
     newest_managed_node && return 0
+    path_node && return 0
     echo "cotfea: Node.js >= 18 was not found for this user." >&2
     echo "cotfea: installation does not need Node. The account that runs systemctl --user must have it on PATH or via nvm, fnm, volta, asdf, nodenv, or n." >&2
     echo "cotfea: root's PATH is not used. Set COTFEA_NODE to an absolute path if it lives somewhere else." >&2
