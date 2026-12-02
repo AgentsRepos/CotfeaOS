@@ -19,19 +19,23 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 > 负责构建安装包并检查安装脚本。
 >
 > **变更 8/9**：动手前 7 条决策已定稿，遗留 2 项按推荐关闭 —— Node 作外部环境
-> （`Depends: nodejs (>= 18)`、不打包进 deb、不锁 22）+ 纯 JS 原子 JSON 账号库；
-> 开箱即用的具体来源校验机制交架构侧实现期定。详见 `docs/product/`。
+> （不打包进 deb、不锁 22）+ 纯 JS 原子 JSON 账号库；开箱即用的具体来源校验机制
+> 交架构侧实现期定。详见 `docs/product/`。
+>
+> **变更 18 / 19**：服务改为 systemd 用户服务。谁执行 `systemctl --user`，进程和
+> 终端 shell 就是谁，而且不是 root。安装不再依赖 Node.js，deb 不再 `Depends: nodejs`。
 >
 > **变更 12**：「基础多窗口」升级为**完整桌面窗口系统** —— 拖拽移动、层级 / 焦点、
 > 三按钮与任务栏 / 最小化恢复均纳入本期。详见 `docs/product/`。
 
 ## 安装
 
-仅 Linux amd64 / arm64。**目标机必须已经装有 Node.js 18 或更新版本。**
-两个包装 `Depends: nodejs (>= 18)`，不把 Node 打进包，也不锁 22。
-Debian 12 官方源的 Node 18.19.0 够用。Ubuntu 22.04 官方源是 12.22.9，不够：
-先用 NodeSource 安装 Node.js >= 18，或改用 Ubuntu 24.04。登录 CotfeaOS
-会得到该 server 宿主机上的真实 shell，身份是非 root 用户 `cotfea`。
+仅 Linux amd64 / arm64。**安装不需要 Node.js。** 两个包不 `Depends: nodejs`，
+不把 Node 打进包，也不锁 22。Node.js 18 或更新版本要由之后执行
+`systemctl --user` 的那个用户自己提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。
+`sudo` 时的 root PATH 不算。Ubuntu 22.04 官方源的 Node 12.22.9 太旧，不能用来
+**启动**服务，但不会挡住安装。登录 CotfeaOS 会得到该 server 宿主机上的真实 shell，
+身份就是启动服务的那个非 root 用户。
 
 安装程序**不会** enable 或 start systemd。请先在本机完成首次 setup，再配置反向代理
 （裁决 21）。`cotfea-server` 只听 `127.0.0.1:8081`。`cotfea-client` 默认听
@@ -47,8 +51,9 @@ Debian 12 官方源的 Node 18.19.0 够用。Ubuntu 22.04 官方源是 12.22.9�
 [`install.sh`](install.sh) 读取本仓库最新的稳定 Release，通过 HTTPS 下载本机架构的
 安装包，并对照该 Release 的 `SHA256SUMS` 校验每一个实际安装的文件。不写包名时，
 同时安装 `cotfea-server` 和 `cotfea-client`。有 `dpkg` 时安装 `.deb`。没有
-`dpkg` 时，把 tarball 解到 `/`。这些压缩包是软件包的目录树（固定路径、`cotfea`
-用户和 systemd），不是可搬到家目录的前缀，因此没有 `~/.local` 安装。
+`dpkg` 时，把 tarball 解到 `/`。这些压缩包是软件包的目录树（`/usr` 下的固定路径，
+含 systemd 用户 unit），不是可搬到家目录的前缀，因此没有 `~/.local` 安装。
+配置和数据稍后写到启动服务的那个用户的家目录里。
 
 脚本不会创建 tag，也不会创建 GitHub Release。如果还没有稳定 Release，
 下面的命令会失败，并说明如何本地构建。
@@ -130,13 +135,13 @@ sudo ./install.sh --local server
 | 存储 | 纯 JSON 账号库（原子 `writeFile` + `rename` + `init.lock`），不用 SQLite |
 | 终端 | `node-pty` + WebSocket |
 | 工具链 | pnpm 10 + corepack、esbuild、`dpkg-deb` |
-| 服务 | 两个 systemd unit，server 侧带 `cotfea-service` helper |
+| 服务 | 两个 systemd 用户服务（`systemctl --user`），server 侧带 `cotfea-service` helper |
 | 许可 | MIT |
 
-> **Node.js 是外部环境依赖（变更 9 / 方案 A）**：通过 `Depends: nodejs (>= 18)`
-> 声明，**不打包进 `.deb`**，也不锁 22。Debian 12 官方源 Node 18.19.0 满足；
-> Ubuntu 22.04 官方源仅 12.22.9，需先启用 NodeSource（或改用 Ubuntu 24.04）——
-> 这是运行时前提依赖，不是配置步骤。`node-pty` 的 `.node` 由 CI 按目标
+> **Node.js 是运行时外部环境依赖（变更 9 / 方案 A，变更 19 收窄）**：**不**作为
+> deb 依赖，**不打包进 `.deb`**，也不锁 22。启动 `systemctl --user` 的用户需要
+> Node.js >= 18。Ubuntu 22.04 官方源仅 12.22.9，不能用来启动服务，但不阻挡安装。
+> `node-pty` 的 `.node` 由 CI 按目标
 > Node 大版本 × 架构编译。原先「Node 22 + 内置 `node:sqlite`」已弃用：
 > 账号库改为原子写的纯 JSON 文件。完整分析见 `docs/product/decisions.md` §2.1。
 
@@ -165,11 +170,14 @@ scripts/ · .github/workflows/     # 构建与发布
 
 ## 安全须知
 
-打开终端即获得该 server 所在主机的命令执行能力。shell 以运行 `cotfea-server`
-服务的同一个 Linux 用户身份执行，不做账号映射、切换、sudo 包装或沙箱隔离。
-**两个服务均以非 root 专用账号 `cotfea` 运行（已定稿）**。server 默认仅监听
-`127.0.0.1`，反代层是网络边界，Bearer token 是真正的鉴权边界；token
-**长期有效、无过期**，请按长期凭据对待。完整权衡见 `docs/product/decisions.md`。
+打开终端即获得该 server 所在主机的命令执行能力。shell 以执行
+`systemctl --user` 启动 `cotfea-server` 的同一个 Linux 用户身份运行，不做账号映射、
+切换、sudo 包装或沙箱隔离。**这个用户不是 root**，服务拒绝以 root 运行。
+退出登录后服务会停，除非管理员对该用户执行过 `loginctl enable-linger`；
+安装程序不会代做。配置默认在 `~/.config/cotfea/config.json`，数据默认在
+`~/.local/state/cotfea`。server 默认仅监听 `127.0.0.1`，反代层是网络边界，
+Bearer token 是真正的鉴权边界；token **长期有效、无过期**，请按长期凭据对待。
+完整权衡见 `docs/product/decisions.md`。
 
 ## 本地构建安装包
 
@@ -184,8 +192,9 @@ node scripts/build.mjs --arch amd64      # 在对应机器上再构建 arm64
 sudo ./install.sh --local ./dist
 ```
 
-这次安装不访问 GitHub，也不启用服务。包放好之后再自行启动，然后打开
-`http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
+这次安装不访问 GitHub，也不启用服务。用应该拥有进程的普通用户执行
+`systemctl --user enable --now cotfea-server.service cotfea-client.service`，
+然后打开 `http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
 推送 `v*` tag，或手动运行 Release workflow。pull request 不会发布 Release。
 
 ## 许可

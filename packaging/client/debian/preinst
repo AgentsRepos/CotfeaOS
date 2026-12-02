@@ -1,20 +1,12 @@
 #!/bin/sh
 # preinst for cotfea-client
 #
-# The client unit also runs as the dedicated non-root system account "cotfea".
-# Create it idempotently so this package can be installed on its own, before or
-# after cotfea-server, in any order. Does NOT enable or start anything and does
-# NOT create /var/lib/cotfea (that directory belongs to the server package).
+# The client unit is a user service. This package can be installed on its own.
+# It does not create a system account and does not enable or start anything.
 set -e
 
 case "$1" in
     install|upgrade)
-        if ! getent passwd cotfea >/dev/null 2>&1; then
-            adduser --system --group --no-create-home \
-                    --home /usr/share/cotfea-client \
-                    --gecos "CotfeaOS service account" \
-                    --shell /usr/sbin/nologin cotfea
-        fi
         ;;
     abort-upgrade)
         ;;

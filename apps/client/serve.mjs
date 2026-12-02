@@ -21,6 +21,23 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
+// Whoever runs `systemctl --user` owns this process. Root is refused so
+// `sudo systemctl --user` cannot start the static server as root.
+// Exit 78 matches RestartPreventExitStatus=78 on the user unit.
+if (typeof process.getuid === 'function' && process.getuid() === 0) {
+  process.stderr.write(
+    '[cotfea-client] refusing to run as root. Start it with systemctl --user as a normal user.\n',
+  )
+  process.exit(78)
+}
+const nodeMajor = Number(process.versions.node.split('.')[0])
+if (!Number.isInteger(nodeMajor) || nodeMajor < 18) {
+  process.stderr.write(
+    `[cotfea-client] Node.js ${process.versions.node} is older than 18. The account that runs systemctl --user must provide Node.js >= 18.\n`,
+  )
+  process.exit(78)
+}
+
 const ROOT = path.resolve(process.env.COTFEA_CLIENT_ROOT || '/usr/share/cotfea-client')
 const PORT = Number.parseInt(
   process.env.COTFEA_CLIENT_PORT || process.env.PORT || '8080',

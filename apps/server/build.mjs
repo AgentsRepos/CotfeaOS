@@ -1,7 +1,7 @@
 // esbuild build for the CotfeaOS API server.
 //
 // Output is a single ESM file: dist/server.mjs. Node is an EXTERNAL runtime
-// dependency (`Depends: nodejs (>= 18)`); this build never vendors Node and
+// dependency (not a deb Depends); this build never vendors Node and
 // never pins a specific Node release.
 //
 // node-pty is NOT based on N-API: its JS layer requires a `pty.node` native

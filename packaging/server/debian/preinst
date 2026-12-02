@@ -1,22 +1,14 @@
 #!/bin/sh
 # preinst for cotfea-server
 #
-# Both units run as the dedicated non-root system account "cotfea" (baseline
-# v3.1,裁决 11). Creating that account and the data directory it owns is a
-# prerequisite for the unit to be startable at all; it does NOT enable or
-# start anything. Idempotent so server/client can be installed in any order,
-# each one independently.
+# User services do not need a dedicated system account. This script does not
+# create one, does not create a shared data directory, and does not enable
+# or start anything. The account that later runs `systemctl --user` owns the
+# process, the shell, and the XDG config/state directories.
 set -e
 
 case "$1" in
     install|upgrade)
-        if ! getent passwd cotfea >/dev/null 2>&1; then
-            adduser --system --group --no-create-home \
-                    --home /var/lib/cotfea \
-                    --gecos "CotfeaOS service account" \
-                    --shell /usr/sbin/nologin cotfea
-        fi
-        install -d -o cotfea -g cotfea -m 0750 /var/lib/cotfea
         ;;
     abort-upgrade)
         ;;

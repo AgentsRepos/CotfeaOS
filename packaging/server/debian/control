@@ -5,17 +5,25 @@ Maintainer: FooTearth and CotfeaOS contributors
 Section: web
 Priority: optional
 Homepage: https://github.com/AgentsRepos/CotfeaOS
-Depends: nodejs (>= 18)
 Description: CotfeaOS server - Node API and terminal PTY/WS backend
  CotfeaOS is an open-source Web Desktop / NAS management framework for Linux.
  This package provides the Node.js API service (serving only /api/*), the
- terminal PTY/WebSocket backend, the /etc/cotfea/config.json conffile, the
- /var/lib/cotfea data directory, the cotfea-service helper and a systemd unit.
+ terminal PTY/WebSocket backend, the cotfea-service helper and a systemd
+ user unit (/usr/lib/systemd/user/cotfea-server.service).
+ .
+ Config and data are per user, created when that user starts the service:
+ $XDG_CONFIG_HOME/cotfea/config.json (default ~/.config/cotfea/config.json)
+ and $XDG_STATE_HOME/cotfea (default ~/.local/state/cotfea). There is no
+ shared system account and no User= in the unit.
  .
  It ships prebuilt node-pty binaries for Node 18, 20 and 22 under
  /usr/lib/cotfea-server/pty/<node_abi>-linux-<arch>/pty.node; the matching
  variant is chosen at runtime via process.versions.modules, so nothing is
  compiled on the target machine.
  .
- Node.js is an external runtime dependency (>= 18) and is NOT bundled.
+ Node.js >= 18 is an external runtime dependency and is NOT bundled.
+ This package does not Depend on nodejs: the account that later runs
+ systemctl --user supplies Node (PATH, nvm, fnm, volta, asdf, or n).
+ sudo during installation often cannot see that Node.
  This package does not depend on cotfea-client and can be installed alone.
+ Installing the files may require root. Starting the service does not.

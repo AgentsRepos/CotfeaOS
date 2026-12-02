@@ -21,10 +21,10 @@
 
 ## 2. 首次使用旅程
 
-1. 分别 `dpkg -i cotfea-server.deb`、`cotfea-client.deb`（postinst 仅
-   `daemon-reload`，不自动 enable / start；`Depends: nodejs (>= 18)`，
-   Node 为外部环境依赖、不打包进 deb），手动起两个 unit，均以**非 root
-   账号 `cotfea`** 运行。
+1. 分别 `dpkg -i cotfea-server.deb`、`cotfea-client.deb`（安装不需要 Node，
+   deb 不 `Depends: nodejs`；postinst 只对已运行的用户 manager 做
+   `systemctl --user daemon-reload`，不自动 enable / start，也不 enable-linger）。
+   之后由某个普通用户 `systemctl --user` 启动，进程和 shell 就是这个人，且不是 root。
 2. 浏览器打开 client `:8080`，**除首次填写 server 地址外 0 条手工改配置**
    （无需编辑 CORS 白名单文件）。
 3. server 默认仅监听 `127.0.0.1:8081`，本机直连可用；对外由使用者自行反代。
@@ -35,7 +35,7 @@
 6. 进入桌面：顶栏（时间 / 用户菜单 / 登出）、**任务栏 / Dock**、壁纸、
    4 个后续组件占位图标 + 终端图标。
 7. 点终端图标打开**真实 shell 窗口**（xterm.js ↔ WS 首帧认证 ↔ node-pty bash，
-   身份 = `cotfea`），再开第二窗；拖动标题栏移动窗口、点击窗口置顶聚焦，
+   身份 = 启动 server 的那个用户），再开第二窗；拖动标题栏移动窗口、点击窗口置顶聚焦，
    逐一点 最大化 / 最小化 / 关闭，并从**任务栏恢复**被最小化的窗口。
 8. 输入真实命令得到真实输出；**关窗 / 断连 / 刷新 / 断网即杀 PTY 进程组**、无孤儿。
 9. 刷新页面或**重启 server 服务**后 token 仍有效；点登出（或删账号）→
@@ -51,7 +51,7 @@
 | S4 | token 长期有效、刷新与重启不掉线 | Must |
 | S5 | 同时开 ≥2 窗；可拖拽移动、点击置顶聚焦（层级 / 焦点可见）；最大化 / 最小化 / 关闭真实生效，最小化后能从任务栏恢复 | Must |
 | S6 | 点终端图标开真实 bash、执行真实命令得真实输出 | Must |
-| S7 | 两 unit 以非 root `cotfea` 运行、server 仅回环监听 | Must |
+| S7 | 两 unit 以执行 `systemctl --user` 的非 root 用户运行、server 仅回环监听 | Must |
 | S8 | 关窗 / 断连 / 刷新即杀 PTY 进程组、无孤儿 | Must |
 | S9 | 登出后 token 失效、未登录被拦截 | Must |
 | S10 | `apps/terminal` 作 client + server 双侧组件接入契约参考实现 | Should |
@@ -85,7 +85,7 @@
 
 ## 5. 场景侧登记的实现期待确认项（不阻塞本期骨架）
 
-1. Ubuntu 22.04 官方源仅 Node 12.22.9，与 `Depends: nodejs (>= 18)` 冲突 →
+1. Ubuntu 22.04 官方源仅 Node 12.22.9。安装不再因此失败；启动该用户服务时若环境里没有 Node >= 18，服务会拒绝启动 →
    需 NodeSource 或改用 Ubuntu 24.04；安装文档口径已在变更 9 如实标注，
    最终措辞随交付方案定。
 2. **WS 未登录拒绝发生在握手层还是首帧认证后**（影响判定式写法）：需与

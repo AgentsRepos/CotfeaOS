@@ -24,7 +24,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # Build toolchain only. Vite 8 needs Node 20.19+ or 22.12+.
-          # The packaged runtime stays Depends: nodejs (>= 18); this does not pin it.
+          # Build toolchain only. The packages do not Depend on nodejs; Node >= 18
+          # is resolved when the user starts the service. This job does not pin that.
           node-version: 22
 
       - name: install.sh（伪造 Release，不安装、不打 tag、不发布）
@@ -70,21 +71,28 @@ jobs:
       - name: 打包契约静态门禁（control / unit / maintainer scripts / helper）
         run: |
           set -euo pipefail
-          # 两包 control：Depends 精确为 nodejs (>= 18)、不 vendor Node / 不锁 22、互不 Depends
+          # 两包不 Depends nodejs（Node 由启动用户在运行时提供）、不 vendor、不锁 22、互不 Depends
           for pkg in server client; do
             f="packaging/$pkg/debian/control"
-            grep -qxF 'Depends: nodejs (>= 18)' "$f" || { echo "$f: Depends 不符"; exit 1; }
+            if grep -qE '^Depends:.*nodejs' "$f"; then
+              echo "$f: 不得 Depends: nodejs"; exit 1
+            fi
             ! grep -qE '^Depends:.*(cotfea-server|cotfea-client)' "$f" || { echo "$f: 两包不得互相 Depends"; exit 1; }
             ! grep -qiE 'nodejs@22|vendor.*node|node22|node-v22' "$f" || { echo "$f: 不得 vendor / 锁 22"; exit 1; }
           done
-          grep -qxF '/etc/cotfea/config.json' packaging/server/debian/conffiles || { echo 'conffile 必须归 server 包'; exit 1; }
+          if [ -f packaging/server/debian/conffiles ]; then
+            echo '不应再携带 /etc/cotfea conffile'; exit 1
+          fi
 
-          # postinst 两包只 daemon-reload，绝不 enable / start；所有脚本 set -e
+          # postinst 两包只对已有用户 manager 做 --user daemon-reload，绝不 enable / start / linger
           for pkg in server client; do
             f="packaging/$pkg/debian/postinst"
-            grep -q 'systemctl daemon-reload' "$f" || { echo "$f: 缺 daemon-reload"; exit 1; }
-            if grep -qE 'systemctl[[:space:]]+(enable|start)|--now' "$f"; then
-              echo "$f: postinst 不得 enable / start"; exit 1
+            grep -q 'systemctl --user daemon-reload' "$f" || { echo "$f: 缺 systemctl --user daemon-reload"; exit 1; }
+            if grep -qE 'systemctl[[:space:]]+([^[:space:]]+[[:space:]]+)*(enable|start)|--now|enable-linger' "$f"; then
+              echo "$f: postinst 不得 enable / start / linger"; exit 1
+            fi
+            if grep -q 'adduser\|useradd' "$f" packaging/$pkg/debian/preinst; then
+              echo "$pkg: 不得创建系统账号"; exit 1
             fi
             grep -qxF 'set -e' "$f" || { echo "$f: 缺 set -e"; exit 1; }
             for s in preinst postinst prerm postrm; do
@@ -93,28 +101,36 @@ jobs:
             done
           done
 
-          # purge 保留 /var/lib/cotfea 数据目录
-          ! grep -qE 'rm[[:space:]]+-[a-zA-Z]*[rf][a-zA-Z]*[[:space:]]+/var/lib/cotfea' packaging/server/debian/postrm \
-            || { echo 'purge 不得删除数据目录'; exit 1; }
+          # purge 不删除用户家目录里的状态
+          if grep -qE 'rm[[:space:]]+-' packaging/server/debian/postrm; then
+            echo 'purge 不得删除数据目录'; exit 1
+          fi
 
-          # 两 unit 的加固项与 ExecStart
+          # 用户 unit：无 User=/Group=，WantedBy=default.target，保留加固项
           for u in packaging/server/systemd/cotfea-server.service packaging/client/systemd/cotfea-client.service; do
-            for kv in 'Type=simple' 'User=cotfea' 'Restart=on-failure' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true'; do
+            for kv in 'Type=simple' 'Restart=on-failure' 'RestartPreventExitStatus=78' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true' 'WantedBy=default.target'; do
               grep -qxF "$kv" "$u" || { echo "$u: 缺 $kv"; exit 1; }
             done
+            if grep -qE '^User=|^Group=' "$u"; then
+              echo "$u: 用户服务不得设置 User= 或 Group="; exit 1
+            fi
           done
-          grep -qxF 'ReadWritePaths=/var/lib/cotfea' packaging/server/systemd/cotfea-server.service
-          grep -qxF 'Environment=COTFEA_CONFIG=/etc/cotfea/config.json' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'StateDirectory=cotfea' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'ConfigurationDirectory=cotfea' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'ReadWritePaths=%h' packaging/server/systemd/cotfea-server.service
           grep -qxF 'ExecStart=/usr/bin/cotfea-service run' packaging/server/systemd/cotfea-server.service
-          grep -qxF 'ExecStart=/usr/bin/env node /usr/lib/cotfea-client/serve.mjs' packaging/client/systemd/cotfea-client.service
+          grep -qxF 'ExecStart=/usr/bin/cotfea-client' packaging/client/systemd/cotfea-client.service
+          grep -q 'systemctl --user' packaging/server/cotfea-service.sh
+          grep -q 'cotfea_resolve_node' packaging/resolve-node.sh
 
           # helper 七子命令
           for c in run start stop restart status daemon-reload env; do
             grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
           done
 
-          # 默认配置：server 仅回环（监听地址由 config 决定，不写进 unit）
-          node -e 'const c=require("./packaging/server/config.json"); if(c.host!=="127.0.0.1"||c.port!==8081||c.dataDir!=="/var/lib/cotfea"||c.terminal.shell!=="bash"){console.error(c);process.exit(1)}'
+          # 示例配置：server 仅回环，不写死共享数据目录
+          node -e 'const c=require("./packaging/server/config.json"); if(c.host!=="127.0.0.1"||c.port!==8081||c.dataDir||c.terminal.shell!=="bash"){console.error(c);process.exit(1)}'
+          sh scripts/test-resolve-node.sh
           echo '打包契约静态门禁通过'
 
   # ---------------------------------------------------------------------------
@@ -304,28 +320,35 @@ jobs:
           C="$(ls dist/cotfea-client_*_${{ matrix.arch }}.deb)"
           dpkg-deb -c "$S"
           dpkg-deb -c "$C"
-          [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ] || { echo 'server Depends 不符'; exit 1; }
-          [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ] || { echo 'client Depends 不符'; exit 1; }
+          [ -z "$(dpkg-deb -f "$S" Depends)" ] || { echo 'server 不得 Depends nodejs'; exit 1; }
+          [ -z "$(dpkg-deb -f "$C" Depends)" ] || { echo 'client 不得 Depends nodejs'; exit 1; }
           # grep -q 在 pipefail 下会让 dpkg-deb/tar 收到 SIGPIPE（exit 2，
           # "stdout: write error"），流水线被当成失败，即使匹配已经找到。
           # 先把清单落到文件再 grep。
           dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
           dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
-          for p in ./usr/bin/cotfea-service ./usr/lib/cotfea-server/server.mjs ./etc/cotfea/config.json \
-                   ./lib/systemd/system/cotfea-server.service ./var/lib/cotfea; do
+          for p in ./usr/bin/cotfea-service ./usr/lib/cotfea-server/server.mjs \
+                   ./usr/lib/cotfea-server/config.example.json ./usr/lib/cotfea-server/resolve-node.sh \
+                   ./usr/lib/systemd/user/cotfea-server.service; do
             grep -q "$p" "$RUNNER_TEMP/server.list" || { echo "server 缺 $p"; exit 1; }
           done
+          if grep -qE 'etc/cotfea|var/lib/cotfea|lib/systemd/system/cotfea-server' "$RUNNER_TEMP/server.list"; then
+            echo 'server 仍包含系统账号布局'; exit 1
+          fi
           # 每 arch 1 个 server deb 内含 3 个 ABI 变体
           for abi in 108 115 127; do
             grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list" \
               || { echo "server 缺 ABI $abi 变体"; exit 1; }
           done
-          for p in ./usr/lib/cotfea-client/serve.mjs ./usr/share/cotfea-client/ ./lib/systemd/system/cotfea-client.service; do
+          for p in ./usr/bin/cotfea-client ./usr/lib/cotfea-client/serve.mjs \
+                   ./usr/lib/cotfea-client/resolve-node.sh ./usr/share/cotfea-client/ \
+                   ./usr/lib/systemd/user/cotfea-client.service; do
             grep -q "$p" "$RUNNER_TEMP/client.list" || { echo "client 缺 $p"; exit 1; }
           done
           dpkg-deb --ctrl-tarfile "$S" > "$RUNNER_TEMP/server.ctrl.tar"
-          tar -xO -f "$RUNNER_TEMP/server.ctrl.tar" ./conffiles > "$RUNNER_TEMP/conffiles"
-          grep -qxF '/etc/cotfea/config.json' "$RUNNER_TEMP/conffiles"
+          if tar -tf "$RUNNER_TEMP/server.ctrl.tar" | grep -qx './conffiles'; then
+            echo 'server 不应再携带 conffiles'; exit 1
+          fi
           echo 'deb 布局与元数据校验通过'
 
       - name: 容器内 dpkg -i + 启动 + curl / WS / purge 冒烟
@@ -333,7 +356,8 @@ jobs:
           set -euo pipefail
           cat > "$RUNNER_TEMP/cotfea-smoke.sh" <<'SMOKE'
           #!/bin/bash
-          # 干净 Debian 12 目标机：系统 Node 18.19.0 满足 Depends: nodejs (>= 18)。
+          # 安装不需要 Node。dpkg 完成后再装 nodejs，并把它挂到测试用户的 nvm 路径，
+          # 证明启动时找的是该用户的 Node，而不是安装时 root 的 PATH。
           # 调用约定：cotfea-smoke.sh <version> <arch>
           set -euo pipefail
           VERSION="${1}"
@@ -346,39 +370,64 @@ jobs:
             exit 1
           fi
 
-          echo "== [1/8] 目标机运行时依赖 =="
+          echo "== [1/8] 安装工具（先不装 nodejs）=="
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            nodejs curl ca-certificates adduser util-linux iproute2 procps
-          node -v
-          node -e 'const v=+process.versions.node.split(".")[0]; if(v<18){console.error("系统 Node < 18");process.exit(1)}'
-          echo "系统 Node ABI=$(node -p process.versions.modules)（须落在 108/115/127 之一）"
+            curl ca-certificates util-linux iproute2 procps
+          if command -v node >/dev/null 2>&1; then
+            echo "干净镜像不应自带 node"; exit 1
+          fi
 
-          echo "== [2/8] 分别 dpkg -i 两包（互不 Depends，可独立安装）=="
+          echo "== [2/8] 无 Node 时分别 dpkg -i 两包 =="
           dpkg -i "$CLIENT_DEB"
           dpkg -i "$SERVER_DEB"
-          # 不要 `cmd | grep -q`：pipefail 下 grep 提前退出会让上游收到 SIGPIPE，
-          # 匹配成功也被当成失败。先落盘再 grep。
           dpkg -s cotfea-server > /tmp/cotfea-server.status
           dpkg -s cotfea-client > /tmp/cotfea-client.status
-          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-server.status
-          grep -qxF 'Depends: nodejs (>= 18)' /tmp/cotfea-client.status
-          # postinst 只 daemon-reload：装后两 unit 非 enabled / 非 running
+          if grep -E -q '^Depends:.*nodejs' /tmp/cotfea-server.status /tmp/cotfea-client.status; then
+            echo '包声明了 nodejs 依赖'; exit 1
+          fi
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-server.service
           test ! -e /etc/systemd/system/multi-user.target.wants/cotfea-client.service
-          dpkg-query -S /etc/cotfea/config.json > /tmp/conffile.owner
-          grep -q '^cotfea-server:' /tmp/conffile.owner
+          test ! -e /etc/systemd/user/default.target.wants/cotfea-server.service
+          test ! -e /etc/systemd/user/default.target.wants/cotfea-client.service
+          test -f /usr/lib/systemd/user/cotfea-server.service
+          test -f /usr/lib/systemd/user/cotfea-client.service
+          if grep -qE '^User=|^Group=' /usr/lib/systemd/user/cotfea-server.service /usr/lib/systemd/user/cotfea-client.service; then
+            echo '用户 unit 仍设置 User= 或 Group='; exit 1
+          fi
+          if getent passwd cotfea >/dev/null 2>&1; then
+            echo '安装创建了 cotfea 系统账号'; exit 1
+          fi
           for abi in 108 115 127; do
             test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
           done
-          echo "两 unit 非 enabled、conffile 归 server、3 个 ABI 变体齐全"
+          set +e
+          /usr/bin/cotfea-service run >/tmp/root-server.txt 2>&1
+          root_rc=$?
+          /usr/bin/cotfea-client >/tmp/root-client.txt 2>&1
+          client_rc=$?
+          set -e
+          [ "$root_rc" -eq 78 ] || { echo "root 启动 server 应退出 78，实际 $root_rc"; cat /tmp/root-server.txt; exit 1; }
+          [ "$client_rc" -eq 78 ] || { echo "root 启动 client 应退出 78，实际 $client_rc"; cat /tmp/root-client.txt; exit 1; }
+          echo "无 Node 安装成功，用户 unit 未 enable，root 被拒绝"
 
-          echo "== [3/8] 以 cotfea 身份按 unit 环境启动两服务 =="
-          runuser -u cotfea -- env COTFEA_CONFIG=/etc/cotfea/config.json NODE_ENV=production \
-            /usr/bin/cotfea-service run >/tmp/cotfea-server.log 2>&1 &
+          echo "== [3/8] 测试用户的 nvm Node 启动两服务 =="
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs
+          node -e 'const v=+process.versions.node.split(".")[0]; if(v<18){console.error("系统 Node < 18");process.exit(1)}'
+          id tester >/dev/null 2>&1 || useradd --create-home --shell /bin/bash tester
+          real=$(command -v node)
+          mkdir -p /home/tester/.nvm/versions/node/v18.19.0/bin /home/tester/.nvm/alias
+          ln -sfn "$real" /home/tester/.nvm/versions/node/v18.19.0/bin/node
+          printf 'v18.19.0\n' > /home/tester/.nvm/alias/default
+          chown -R tester:tester /home/tester/.nvm
+          resolved=$(runuser -u tester -- /bin/sh -c '. /usr/lib/cotfea-server/resolve-node.sh; cotfea_resolve_node')
+          case "$resolved" in
+            /home/tester/.nvm/*) ;;
+            *) echo "解析到的 Node 不是该用户的 nvm: $resolved"; exit 1 ;;
+          esac
+          runuser -u tester -- /usr/bin/cotfea-service run >/tmp/cotfea-server.log 2>&1 &
           SERVER_PID=$!
-          runuser -u cotfea -- env COTFEA_CLIENT_ROOT=/usr/share/cotfea-client COTFEA_CLIENT_PORT=8080 \
-            /usr/bin/env node /usr/lib/cotfea-client/serve.mjs >/tmp/cotfea-client.log 2>&1 &
+          runuser -u tester -- /usr/bin/cotfea-client >/tmp/cotfea-client.log 2>&1 &
           CLIENT_PID=$!
           trap 'kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8081/api/_core/v1/meta >/dev/null 2>&1 && break; sleep 0.5; done
@@ -448,13 +497,19 @@ jobs:
             console.log("ABI 目录加载通过:", process.argv[1]);
           ' "/usr/lib/cotfea-server/pty/${ABI}-linux-${ARCH}/pty.node"
 
-          echo "== [8/8] purge 保留 /var/lib/cotfea 数据目录 =="
-          echo keep > /var/lib/cotfea/.ci-marker
+          echo "== [8/8] purge 保留该用户的状态目录 =="
+          test -f /home/tester/.config/cotfea/config.json
+          test -d /home/tester/.local/state/cotfea
+          echo keep > /home/tester/.local/state/cotfea/.ci-marker
+          tr '\0' ' ' < /proc/"$SERVER_PID"/cmdline > /tmp/server.cmdline
+          grep -q '/home/tester/.nvm/' /tmp/server.cmdline || { echo 'server 进程不是该用户的 nvm node'; cat /tmp/server.cmdline; exit 1; }
           kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true
           dpkg -r cotfea-client cotfea-server
           dpkg --purge cotfea-client cotfea-server
-          test -e /var/lib/cotfea/.ci-marker || { echo 'purge 删除了数据目录'; exit 1; }
-          echo 'purge 保留数据目录通过'
+          test -e /home/tester/.local/state/cotfea/.ci-marker || { echo 'purge 删除了用户状态目录'; exit 1; }
+          test -f /home/tester/.config/cotfea/config.json || { echo 'purge 删除了用户配置'; exit 1; }
+          if getent passwd cotfea >/dev/null 2>&1; then echo 'purge 后出现了 cotfea 账号'; exit 1; fi
+          echo 'purge 保留每用户数据通过'
           echo '容器内冒烟全部通过'
           SMOKE
           chmod +x "$RUNNER_TEMP/cotfea-smoke.sh"

@@ -1,21 +1,33 @@
 #!/bin/sh
 # postrm for cotfea-client
-# No data directory is owned by this package: /var/lib/cotfea belongs to
-# cotfea-server and must be left untouched on purge. Only systemd leftovers
-# and the enable symlink are cleaned.
+# This package owns no data directory. Per-user server state is not touched.
 set -e
+
+reload_user_managers() {
+    [ -d /run/systemd/system ] || return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    command -v runuser >/dev/null 2>&1 || return 0
+    command -v getent >/dev/null 2>&1 || return 0
+    for dir in /run/user/*; do
+        [ -d "$dir" ] || continue
+        uid=${dir##*/}
+        case "$uid" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        [ -S "$dir/systemd/private" ] || continue
+        user=$(getent passwd "$uid" | awk -F: 'NR==1 { print $1; exit }')
+        [ -n "$user" ] || continue
+        runuser -u "$user" -- env XDG_RUNTIME_DIR="$dir" \
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+    done
+}
 
 case "$1" in
     purge)
-        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-            systemctl disable cotfea-client.service >/dev/null 2>&1 || true
-            systemctl daemon-reload || true
-        fi
+        reload_user_managers
         ;;
     remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
-        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-            systemctl daemon-reload || true
-        fi
+        reload_user_managers
         ;;
     *)
         echo "cotfea-client postrm: unknown argument '$1'" >&2

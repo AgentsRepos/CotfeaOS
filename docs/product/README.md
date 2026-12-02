@@ -54,6 +54,13 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > WindowManager。见 [requirements.md](requirements.md) §12、
 > [decisions.md](decisions.md) 裁决 24、[changelog.md](changelog.md) 变更 12。
 >
+> **变更 18 / 裁决 30（2026-12-02）**：运行身份从系统账号 `cotfea` 改为 systemd 用户服务。
+> 谁执行 `systemctl --user`，进程和终端 shell 就是谁，且不是 root。配置和数据在该用户的
+> XDG 目录。安装脚本不开启 linger。
+>
+> **变更 19 / 裁决 31**：安装不再依赖 Node.js，deb 不再 `Depends: nodejs`。Node >= 18
+> 仍是运行时外部依赖，由启动服务的那个用户提供（含 nvm/fnm 等路径）。
+>
 > **实现状态**：窗口与终端是**本期必须落地的实现项**，非占位、非后续迭代。
 > 详见 [requirements.md](requirements.md) §6 与 [acceptance.md](acceptance.md)
 > 通过标准；占位仅限后续四组件的桌面图标。
@@ -90,7 +97,7 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 | # | 项 | 状态 / 结论 |
 |---|---|---|
 | 1 | 是否单列 `docs/architecture/` 放架构 / ADR | 【待确认】暂不单列，架构裁决并入 `decisions.md` |
-| 2 | systemd `User=` 运行账号 | ✅ 非 root 专用账号 `cotfea` |
+| 2 | systemd 运行身份 | ✅ **变更 18 / 裁决 30**：用户服务。谁执行 `systemctl --user` 就是谁，且不是 root。原「专用账号 `cotfea`」作废 |
 | 3 | 终端判定命令集 / 审计字段 | 判定命令集 `echo` `whoami` `pwd` `date`；✅ 审计字段本期不做 |
 | 4 | 本地存储 | ✅ **方案 A**：纯 JS 原子 JSON（`writeFile` + `rename` + `init.lock` O_EXCL），不用 SQLite / `node:sqlite` |
 | 5 | purge 是否清理 server 数据目录 | 【待确认】建议保留 |
@@ -100,7 +107,7 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 | 9 | 最小化窗口恢复入口 | ✅ **变更 12 纠正**：任务栏 / Dock 恢复纳入本期（原「本期不做任务栏恢复」作废）；最小化 `v-show` 保留实例、点击恢复而非新建 |
 | 10 | 后续四组件本期是否仅图标占位、不建 `apps/` 目录 | 【待确认】 |
 | 11 | 应用管理是否含 apt 前端 | 【待确认，属后续迭代】 |
-| 12 | 两包各 vendor 一份 Node 22 vs 依赖系统 nodejs | ✅ **方案 A**：Node 作外部环境、`Depends: nodejs (>= 18)`、**不 vendor、不锁 22** |
+| 12 | 两包各 vendor 一份 Node 22 vs 依赖系统 nodejs | ✅ **方案 A，并由变更 19 / 裁决 31 收窄**：Node 仍是外部环境、**不 vendor、不锁 22**；deb **不再** `Depends: nodejs`。安装不需要 Node，启动用户的环境要有 Node >= 18 |
 | 13 | server 默认监听地址 | ✅ 默认 `127.0.0.1:8081`，使用者自行反代 |
 | 14 | Bearer token 存储位置 / `serverId` 生成 / `apiVersion` 兼容跨度 | 存储位置 ✅（server 持久化）；`serverId` / `apiVersion` 【待确认，架构侧定】 |
 | 15 | 窗口实例与会话是否跨刷新 / 服务重启保留 | ✅ 窗口不落盘；会话持久化、重启保持 |

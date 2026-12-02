@@ -8,7 +8,7 @@ CotfeaOS 的 API 服务。它**只提供 `/api/*`**，默认监听
 `Authorization: Bearer <token>` 调用本服务。
 
 > **安全警示**：登录 CotfeaOS 即获得该宿主机的真实 shell 命令执行能力。
-> shell 以服务的非 root Linux 账号（`cotfea`）运行，无沙箱、无账号映射、
+> shell 以执行 `systemctl --user` 启动本服务的非 root Linux 用户运行，无沙箱、无账号映射、
 > 无 sudo 包装。请保持服务仅监听回环、在反代层启用 TLS，并把 token 当作
 > 长期凭据妥善保管。
 
@@ -16,7 +16,7 @@ CotfeaOS 的 API 服务。它**只提供 `/api/*`**，默认监听
 
 | 项 | 选型 |
 |---|---|
-| 运行时 | Node.js **>= 18**，**外部环境依赖**（deb 声明 `Depends: nodejs (>= 18)`）；不 vendor Node、不锁 22、不硬编码 node 可执行路径 |
+| 运行时 | Node.js **>= 18**，由执行 `systemctl --user` 的用户提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）；deb **不** `Depends: nodejs`、不 vendor、不锁 22、不硬编码 node 路径 |
 | 框架 | Hono on Node + TypeScript（`hono`、`@hono/node-server` 1.x、`@hono/node-ws`）。上一选型：Fastify 4。不用 2.x 适配器，因其要求 Node ≥ 20 |
 | 构建 | esbuild 打包为单个 `dist/server.mjs` |
 | 账号库 | 纯 JS 原子 JSON 文件（不用 SQLite / `node:sqlite` / `better-sqlite3`） |
@@ -43,22 +43,23 @@ node dist/server.mjs  # 前台运行；systemd 经 cotfea-service run 调用
 
 ## 配置
 
-`/etc/cotfea/config.json`（deb conffile），可用 `COTFEA_CONFIG` 覆盖路径：
+`$XDG_CONFIG_HOME/cotfea/config.json`（默认 `~/.config/cotfea/config.json`），
+在启动服务的那个用户第一次运行时创建。可用 `COTFEA_CONFIG` 覆盖路径。包内示例
+（不含数据目录）在 `/usr/lib/cotfea-server/config.example.json`：
 
 ```json
 {
   "host": "127.0.0.1",
   "port": 8081,
-  "dataDir": "/var/lib/cotfea",
   "terminal": { "shell": "bash" }
 }
 ```
 
-文件缺失时回退到上述默认值。`terminal.shell` 默认固定为 `bash`，仅可通过
-该配置文件修改，UI 不露出 shell 选择器。`host` 默认回环；对外暴露由使用者
-自行配置反向代理，默认绝不监听 `0.0.0.0`。
+`terminal.shell` 默认固定为 `bash`，仅可通过该配置文件修改，UI 不露出 shell
+选择器。`host` 默认回环；对外暴露由使用者自行配置反向代理，默认绝不监听
+`0.0.0.0`。文件里可以写 `dataDir`；不写就用下面的状态目录。
 
-## 数据目录（`/var/lib/cotfea`）
+## 数据目录（`$XDG_STATE_HOME/cotfea`，默认 `~/.local/state/cotfea`）
 
 | 文件 | 内容 |
 |---|---|

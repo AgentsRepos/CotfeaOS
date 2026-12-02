@@ -174,8 +174,8 @@ function installDebianFiles(pkg, stage) {
   if (control.includes('@VERSION@') || control.includes('@ARCH@')) {
     fail(`${pkg}/debian/control 的占位符未被替换`);
   }
-  if (!/^Depends: nodejs \(>= 18\)$/m.test(control)) {
-    fail(`${pkg}/debian/control 必须且只能声明 Depends: nodejs (>= 18)`);
+  if (/^Depends:.*nodejs/m.test(control)) {
+    fail(`${pkg}/debian/control 不得 Depends: nodejs。Node 由启动服务的用户在运行时提供，不是安装依赖`);
   }
   fs.writeFileSync(path.join(stage, 'DEBIAN', 'control'), control, 'utf8');
 
@@ -186,7 +186,7 @@ function installDebianFiles(pkg, stage) {
     fs.copyFileSync(src, dst);
     fs.chmodSync(dst, 0o755);
   }
-  // conffiles 只属于 server 包（/etc/cotfea/config.json）。
+  // 不再携带 conffiles。配置在启动服务的用户目录里，不进 /etc。
   const conffiles = path.join(srcDir, 'conffiles');
   if (fs.existsSync(conffiles)) {
     fs.copyFileSync(conffiles, path.join(stage, 'DEBIAN', 'conffiles'));
@@ -229,10 +229,15 @@ function assembleServer() {
   fs.copyFileSync(path.join(ROOT, 'packaging', 'server', 'cotfea-service.sh'), helper);
   fs.chmodSync(helper, 0o755);
 
-  const configDst = path.join(stage, 'etc', 'cotfea', 'config.json');
-  fs.mkdirSync(path.dirname(configDst), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'packaging', 'server', 'config.json'), configDst);
-  fs.chmodSync(configDst, 0o644);
+  const resolver = path.join(stage, 'usr', 'lib', 'cotfea-server', 'resolve-node.sh');
+  fs.mkdirSync(path.dirname(resolver), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'resolve-node.sh'), resolver);
+  fs.chmodSync(resolver, 0o644);
+
+  const exampleDst = path.join(stage, 'usr', 'lib', 'cotfea-server', 'config.example.json');
+  fs.mkdirSync(path.dirname(exampleDst), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'server', 'config.json'), exampleDst);
+  fs.chmodSync(exampleDst, 0o644);
 
   const bundleDst = path.join(stage, 'usr', 'lib', 'cotfea-server', 'server.mjs');
   fs.mkdirSync(path.dirname(bundleDst), { recursive: true });
@@ -253,13 +258,13 @@ function assembleServer() {
     log(`  汇入 PTY 变体: ${dirName}/pty.node  (Node ${major})`);
   }
 
-  const unit = path.join(stage, 'lib', 'systemd', 'system', 'cotfea-server.service');
+  const unit = path.join(stage, 'usr', 'lib', 'systemd', 'user', 'cotfea-server.service');
   fs.mkdirSync(path.dirname(unit), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'packaging', 'server', 'systemd', 'cotfea-server.service'), unit);
   fs.chmodSync(unit, 0o644);
 
-  // 空数据目录；preinst 会在安装时 chown 给 cotfea。
-  fs.mkdirSync(path.join(stage, 'var', 'lib', 'cotfea'), { recursive: true });
+  // 不创建 /var/lib/cotfea，也不创建系统账号。数据和配置在启动该用户服务的
+  // 那个用户的 XDG 目录里，由进程在首次启动时创建。
 
   return stage;
 }
@@ -291,7 +296,16 @@ function assembleClient() {
   fs.copyFileSync(serveSrc, serveDst);
   fs.chmodSync(serveDst, 0o644);
 
-  const unit = path.join(stage, 'lib', 'systemd', 'system', 'cotfea-client.service');
+  const clientResolver = path.join(stage, 'usr', 'lib', 'cotfea-client', 'resolve-node.sh');
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'resolve-node.sh'), clientResolver);
+  fs.chmodSync(clientResolver, 0o644);
+
+  const clientBin = path.join(stage, 'usr', 'bin', 'cotfea-client');
+  fs.mkdirSync(path.dirname(clientBin), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'client', 'cotfea-client.sh'), clientBin);
+  fs.chmodSync(clientBin, 0o755);
+
+  const unit = path.join(stage, 'usr', 'lib', 'systemd', 'user', 'cotfea-client.service');
   fs.mkdirSync(path.dirname(unit), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'packaging', 'client', 'systemd', 'cotfea-client.service'), unit);
   fs.chmodSync(unit, 0o644);

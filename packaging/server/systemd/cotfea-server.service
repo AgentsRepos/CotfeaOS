@@ -1,28 +1,35 @@
 [Unit]
 Description=CotfeaOS server (Node API, /api/* only)
-# Intentionally NOT enabled/started on install (postinst only daemon-reload).
-# The operator runs: systemctl enable --now cotfea-server.service
-# AFTER finishing the first-time setup on localhost (see install.sh).
-# The bind address is NOT set here: /etc/cotfea/config.json defaults to
-# host=127.0.0.1, port=8081 (loopback only); public exposure is done by a
-# user-managed reverse proxy after first setup (裁决 15 / 21).
-After=network.target
-Wants=network.target
+# User service. The account that runs `systemctl --user` owns this process
+# and the terminal shell. There is no User= and no dedicated system account.
+# postinst only reloads already-running user managers. It does not enable,
+# start, or enable-linger. After logout the user manager stops unless that
+# user has run: loginctl enable-linger <user>
+# The bind address is NOT set here. The per-user config defaults to
+# host=127.0.0.1, port=8081. Public exposure is a user-managed reverse proxy
+# after first setup on loopback (裁决 15 / 21).
+# A user manager has no system network.target, so this unit does not wait on it.
 
 [Service]
 Type=simple
-User=cotfea
-Group=cotfea
-WorkingDirectory=/var/lib/cotfea
-Environment=COTFEA_CONFIG=/etc/cotfea/config.json
+WorkingDirectory=%h
+# systemd creates these under $XDG_STATE_HOME / $XDG_CONFIG_HOME
+# (defaults: ~/.local/state/cotfea and ~/.config/cotfea) and exports
+# STATE_DIRECTORY and CONFIGURATION_DIRECTORY for the process.
+StateDirectory=cotfea
+ConfigurationDirectory=cotfea
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/cotfea-service run
 Restart=on-failure
 RestartSec=2
+# 78: cotfea-service refuses uid 0. Do not restart-loop on that refusal.
+RestartPreventExitStatus=78
 NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
-ReadWritePaths=/var/lib/cotfea
+# The terminal is this user's shell, so $HOME stays writable.
+# A custom XDG directory outside $HOME needs a drop-in ReadWritePaths=.
+ReadWritePaths=%h
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

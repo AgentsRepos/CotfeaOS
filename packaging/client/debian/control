@@ -5,14 +5,16 @@ Maintainer: FooTearth and CotfeaOS contributors
 Section: web
 Priority: optional
 Homepage: https://github.com/AgentsRepos/CotfeaOS
-Depends: nodejs (>= 18)
 Description: CotfeaOS client - static Web Desktop served on :8080
  CotfeaOS is an open-source Web Desktop / NAS management framework for Linux.
  This package ships the Vue3 single-page application and the desktop components
  under /usr/share/cotfea-client, plus a small built-in static file server
- (/usr/lib/cotfea-client/serve.mjs) and its own systemd unit. It contains no
+ (/usr/lib/cotfea-client/serve.mjs) and its own systemd user unit
+ (/usr/lib/systemd/user/cotfea-client.service). It contains no
  business logic: the browser calls the cotfea-server API cross-origin.
+ The unit has no User=. Whoever runs systemctl --user owns the process.
  .
- The built-in static server is written in Node.js, therefore nodejs (>= 18) is
- an external runtime dependency and is NOT bundled.
+ The built-in static server needs Node.js >= 18 when the user starts it.
+ Node is not bundled and this package does not Depend on nodejs. The account
+ that runs systemctl --user supplies Node, including nvm/fnm and similar.
  This package does not depend on cotfea-server and can be installed alone.

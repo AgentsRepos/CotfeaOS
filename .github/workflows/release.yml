@@ -144,7 +144,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # 构建机 Node。Vite 8 需要 20.19+ 或 22.12+。这不是目标机运行时：
-          # deb 仍 Depends: nodejs (>= 18)，不 vendor、不锁 22。
+          # deb 不 Depends nodejs、不 vendor、不锁 22。Node >= 18 由启动用户提供。
           node-version: 22
 
       - name: 系统依赖
@@ -185,18 +185,24 @@ jobs:
           test "$(find dist -name '*.deb' | wc -l)" -eq 2
           S="$(ls dist/cotfea-server_*_${{ matrix.arch }}.deb)"
           C="$(ls dist/cotfea-client_*_${{ matrix.arch }}.deb)"
-          [ "$(dpkg-deb -f "$S" Depends)" = 'nodejs (>= 18)' ]
-          [ "$(dpkg-deb -f "$C" Depends)" = 'nodejs (>= 18)' ]
+          [ -z "$(dpkg-deb -f "$S" Depends)" ]
+          [ -z "$(dpkg-deb -f "$C" Depends)" ]
           # grep -q 配合 pipefail 会把 dpkg-deb 的 SIGPIPE（exit 2）当成失败。
           dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
           dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
           for abi in 108 115 127; do
             grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list"
           done
-          grep -q './etc/cotfea/config.json' "$RUNNER_TEMP/server.list"
+          grep -q './usr/lib/systemd/user/cotfea-server.service' "$RUNNER_TEMP/server.list"
+          grep -q './usr/lib/cotfea-server/resolve-node.sh' "$RUNNER_TEMP/server.list"
+          if grep -q './etc/cotfea/config.json' "$RUNNER_TEMP/server.list"; then
+            echo 'server 不应再携带 /etc/cotfea/config.json'; exit 1
+          fi
           dpkg-deb --ctrl-tarfile "$S" > "$RUNNER_TEMP/server.ctrl.tar"
-          tar -xO -f "$RUNNER_TEMP/server.ctrl.tar" ./conffiles > "$RUNNER_TEMP/conffiles"
-          grep -qxF '/etc/cotfea/config.json' "$RUNNER_TEMP/conffiles"
+          if tar -tf "$RUNNER_TEMP/server.ctrl.tar" | grep -qx './conffiles'; then
+            echo 'server 不应再携带 conffiles'; exit 1
+          fi
+          grep -q './usr/bin/cotfea-client' "$RUNNER_TEMP/client.list"
           grep -q './usr/lib/cotfea-client/serve.mjs' "$RUNNER_TEMP/client.list"
           echo "本架构产物自校验通过（1 个 server deb 内含 3 个 ABI 变体）"
 
@@ -240,21 +246,22 @@ jobs:
 
           两个独立 deb × 两个架构（amd64 / arm64）：
 
-          - \`cotfea-server\`：Node API（仅 \`/api/*\`，默认仅监听 \`127.0.0.1:8081\`）+ systemd unit + \`/etc/cotfea/config.json\`(conffile) + \`/var/lib/cotfea\` + \`cotfea-service\` helper
-          - \`cotfea-client\`：\`/usr/share/cotfea-client\` 静态产物 + 自带轻静态服务 \`:8080\` + 自带 systemd unit
+          - \`cotfea-server\`：Node API（仅 \`/api/*\`，默认仅监听 \`127.0.0.1:8081\`）+ systemd 用户服务 + \`cotfea-service\` helper。配置和数据在启动服务的用户目录（默认 \`~/.config/cotfea\` 与 \`~/.local/state/cotfea\`）
+          - \`cotfea-client\`：\`/usr/share/cotfea-client\` 静态产物 + 自带轻静态服务 \`:8080\` + 自带 systemd 用户服务
 
           ## 运行时前提
 
           - 目标系统 Debian 12+ / Ubuntu 22.04+，amd64 / arm64
-          - **Node.js >= 18 是外部环境依赖，deb 不打包 Node、不锁 22**（方案 A）
-          - Debian 12 官方源 Node 18.19.0 满足 \`>= 18\`；**Ubuntu 22.04 官方源仅 Node 12.22.9 不满足**，需先启用 NodeSource 安装 Node >= 18，或改用 Ubuntu 24.04。属运行时前提依赖，不计入「0 改配置」
-          - 登录 CotfeaOS = 获得该 server 宿主机的 shell（身份为非 root 系统账号 \`cotfea\`），请仅在可信网络使用
+          - **安装不需要 Node.js，deb 不 Depends: nodejs，也不打包 Node、不锁 22**
+          - **Node.js >= 18 由执行 \`systemctl --user\` 的那个用户提供**（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。sudo 安装时的 root PATH 不算
+          - 登录 CotfeaOS = 获得该 server 宿主机的 shell，身份是启动 \`cotfea-server\` 的那个非 root 用户
 
           ## 安装顺序（重要）
 
-          1. \`dpkg -i\` 两个 deb（postinst 只 \`daemon-reload\`，**不自动 enable / start**）
-          2. **先在本机（127.0.0.1）完成首次 setup 建立管理员，再配置反向代理对外** —— server 默认仅回环，避免未初始化窗口期被外部 Origin 抢跑登记（裁决 21）
-          3. 手动 \`systemctl enable --now cotfea-server cotfea-client\`
+          1. \`dpkg -i\` 两个 deb（postinst 只对已在运行的用户 manager 做 \`systemctl --user daemon-reload\`，**不 enable / start，也不 enable-linger**）
+          2. 用应该拥有进程和终端 shell 的普通用户（不是 root）执行 \`systemctl --user enable --now cotfea-server.service cotfea-client.service\`
+          3. 若退出登录后仍要继续跑，由管理员执行一次 \`loginctl enable-linger <该用户>\`。安装程序不会代做
+          4. **先在本机（127.0.0.1）完成首次 setup 建立管理员，再配置反向代理对外** —— server 默认仅回环，避免未初始化窗口期被外部 Origin 抢跑登记（裁决 21）
 
           ## node-pty ABI
 
@@ -262,7 +269,8 @@ jobs:
 
           ## 在线安装
 
-          本 Release 发布之后可以用一行命令安装（目标机需已有 Node.js >= 18）。
+          本 Release 发布之后可以用一行命令安装。安装本身不需要 Node.js。
+          之后用 systemctl --user 启动的那个用户需要 Node.js >= 18。
           不带包名时，脚本从 GitHub 下载**本架构**的 \`cotfea-server\` 与 \`cotfea-client\`，只走 HTTPS，并对照上面的 \`SHA256SUMS\` 校验。\`server\` 或 \`client\` 只安装其中一个（另一个不会下载）。有 \`dpkg\` 时安装 .deb；没有 \`dpkg\` 时才把对应 tar.gz 解到系统根目录。两种路径都**不** enable / start。\`cotfea-server\` 只听 \`127.0.0.1:8081\`，\`cotfea-client\` 默认听 \`0.0.0.0:8080\`。
 
           \`\`\`sh

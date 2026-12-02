@@ -66,7 +66,9 @@ function readJsonFile<T>(path: string, fallback: T): T {
 function atomicWriteJson(path: string, value: unknown): void {
   const tmp = `${path}.tmp.${process.pid}`;
   const payload = `${JSON.stringify(value, null, 2)}\n`;
-  const fd = openSync(tmp, 'w');
+  // 0o600: password hashes and session fingerprints must not follow a loose umask
+  // now that the files live in the starting user's home.
+  const fd = openSync(tmp, 'w', 0o600);
   try {
     writeSync(fd, payload, 0, 'utf8');
     fsyncSync(fd);
@@ -104,7 +106,7 @@ export class Store {
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.accountsPath = join(dataDir, ACCOUNTS_FILE);
     this.sessionsPath = join(dataDir, SESSIONS_FILE);
     this.originsPath = join(dataDir, ORIGINS_FILE);

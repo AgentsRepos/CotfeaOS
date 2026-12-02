@@ -1,7 +1,6 @@
 {
   "host": "127.0.0.1",
   "port": 8081,
-  "dataDir": "/var/lib/cotfea",
   "terminal": {
     "shell": "bash"
   }

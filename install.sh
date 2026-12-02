@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install CotfeaOS (cotfea-server and cotfea-client).
-# Linux amd64 and arm64. Node.js >= 18 must already be installed.
+# Linux amd64 and arm64. Installing does not require Node.js.
 #
 #   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
 #   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
@@ -14,8 +14,8 @@
 # Online mode reads the latest stable GitHub Release, checks SHA256SUMS, and
 # installs over HTTPS. Debian/Ubuntu (dpkg) gets .deb packages. Without dpkg,
 # the tarballs are unpacked onto /: they are the package directory trees, not
-# a relocatable prefix, and Node is not inside them. There is no ~/.local
-# install.
+# a relocatable prefix. Node is not inside them and is not required to
+# install. There is no ~/.local install.
 #
 # With no server/client argument, both packages are installed or downloaded.
 # "server" or "client" selects one package. Naming both is the same as naming
@@ -26,8 +26,11 @@
 # installed from the files already there. That path does not contact GitHub.
 # It is what a local build and CI use. SHA256SUMS in that directory is required.
 #
-# systemd units are never enabled or started. First-time setup stays on
-# 127.0.0.1 before any reverse proxy (decision 21).
+# systemd user units are never enabled or started, and linger is never
+# enabled. Whoever later runs systemctl --user owns the process and the
+# terminal shell; that is not "whoever ran this installer", and it is not
+# root. First-time setup stays on 127.0.0.1 before any reverse proxy
+# (decision 21).
 set -eu
 
 REPO="AgentsRepos/CotfeaOS"
@@ -80,16 +83,18 @@ Usage:
   sudo ./install.sh [DIR] [ARCH] [server|client]
   ./install.sh --download [--arch ARCH] [server|client]
 
-Install CotfeaOS for Linux amd64 or arm64. Node.js >= 18 must already be
-installed; the packages do not bundle it. The systemd units are not enabled
-or started.
+Install CotfeaOS for Linux amd64 or arm64. Node.js is not required for this
+install and the packages do not depend on it or bundle it. Node.js >= 18 is
+required later, in the environment of the user who runs systemctl --user.
+The systemd user units are not enabled or started.
 
 Online install reads the latest stable GitHub Release of ${REPO}, checks
 each selected package against that release's SHA256SUMS, and downloads only
 over HTTPS. A machine with dpkg gets the .deb packages. A machine without
 dpkg gets the checksummed tarballs unpacked onto /, because those archives
-are the package trees (absolute paths, the cotfea user, and systemd). There
-is no home-directory install.
+are the package trees (absolute paths under /usr, including systemd user
+units). There is no home-directory install. Config and data are created
+later, in the home of the user who starts the service.
 
   --local [DIR]   install packages already in DIR (default: ./dist)
                   and do not contact GitHub. DIR must contain SHA256SUMS.
@@ -146,23 +151,6 @@ detect_arch() {
   esac
 }
 
-require_node() {
-  if ! command -v node >/dev/null 2>&1; then
-    die "Node.js >= 18 is not installed. The packages do not bundle Node (Depends: nodejs (>= 18)).
-Debian 12: apt-get install -y nodejs (18.19.0 is enough).
-Ubuntu 22.04 ships Node.js 12.22.9, which is too old. Install Node.js >= 18 from NodeSource, or use Ubuntu 24.04."
-  fi
-  major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null) || die "could not read the Node.js version (node -p failed)"
-  case "$major" in
-    ''|*[!0-9]*) die "could not parse the Node.js version: $(node -v 2>/dev/null || printf 'unknown')" ;;
-  esac
-  if [ "$major" -lt 18 ]; then
-    die "Node.js $(node -v) is older than 18. The packages declare Depends: nodejs (>= 18) and do not bundle Node.
-Ubuntu 22.04 ships Node.js 12.22.9. Install Node.js >= 18 from NodeSource, or use Debian 12 / Ubuntu 24.04."
-  fi
-  printf 'CotfeaOS install: Node.js %s (major %s >= 18), architecture %s\n' "$(node -v)" "$major" "$arch"
-}
-
 component_phrase() {
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then
     printf '%s\n' 'cotfea-server and cotfea-client'
@@ -212,11 +200,11 @@ print_banner() {
 =====================================================================
  CotfeaOS — services left stopped
 ---------------------------------------------------------------------
- Node.js >= 18 must already be installed. The packages depend on
- nodejs (>= 18) and do not bundle Node or pin Node 22.
-   Debian 12:     apt-get install -y nodejs   (18.19.0 is enough)
-   Ubuntu 22.04:  distro Node is 12.22.9, which is not enough.
-                  Install Node.js >= 18 from NodeSource, or use Ubuntu 24.04.
+ Node.js is not required to install. The packages do not depend on the
+ nodejs package, do not bundle Node, and do not pin Node 22.
+ Node.js >= 18 is required only when the user who runs systemctl --user
+ starts the service. That user's own environment is searched (PATH, nvm,
+ fnm, volta, asdf, nodenv, n). The root PATH used by sudo is not.
 EOF
   printf ' This run installs: %s\n' "$(component_phrase)"
   cat <<'EOF'
@@ -236,14 +224,16 @@ EOF
    3. Only then publish the server through a reverse proxy.
  Reversing that order can let another Origin claim the uninitialized server.
 
- Logging in runs a real shell on the server host as the non-root user cotfea.
+ Logging in runs a real shell on the server host as the Linux user who
+ started cotfea-server with systemctl --user. That user is not root.
  Use a trusted network, and put TLS on the reverse proxy.
 
  裁决 21：先在本机完成首次 setup，再配置反向代理。
    ① 从 cotfea-client 打开 http://127.0.0.1:8080，server 地址填 http://127.0.0.1:8081
    ② 确认完成后再把 server 暴露到局域网 / 公网
- 本脚本不 enable、不 start systemd unit。server 只听 127.0.0.1:8081；
- client 默认听 0.0.0.0:8080。
+ 本脚本不 enable、不 start 用户服务，也不执行 loginctl enable-linger。
+ server 只听 127.0.0.1:8081；client 默认听 0.0.0.0:8080。
+ 谁执行 systemctl --user，进程和终端 shell 就是谁，而且不能是 root。
 =====================================================================
 EOF
 }
@@ -261,17 +251,31 @@ EOF
 print_next() {
   printf '%s\n' \
     '=====================================================================' \
-    " Installed $(component_phrase). This installer does not enable or start the systemd units." \
-    ' postinst / the tarball path only reload systemd when it is running.' \
+    " Installed $(component_phrase). This installer does not enable or start the systemd user units." \
+    ' It does not enable linger. postinst / the tarball path only reload' \
+    ' user managers that are already running.' \
     '' \
-    ' Do this next, in order:' \
+    ' Installing these files can require root. Starting them must not.' \
+    ' Leave this root shell. As the normal user who should own the process' \
+    ' and the terminal shell (not root), do this next, in order:' \
     ''
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then
     cat <<'EOF'
-  1) Start both services when you are ready:
-       sudo systemctl enable --now cotfea-server cotfea-client
+  1) Start both user services when you are ready. Do not use sudo here:
+       systemctl --user daemon-reload
+       systemctl --user enable --now cotfea-server.service cotfea-client.service
+     The account that runs those commands owns the Node processes and the
+     terminal shell. The services refuse to run as root.
+     Config: ${XDG_CONFIG_HOME:-~/.config}/cotfea/config.json
+     Data:   ${XDG_STATE_HOME:-~/.local/state}/cotfea
+     Those directories are created for that user on first start. They are
+     not shared, and they are not created by this installer.
 
-  2) Finish first-time setup on this machine. Open
+  2) To keep them running after that user logs out, an administrator runs
+     this once. This installer does not enable linger:
+       sudo loginctl enable-linger <that-user>
+
+  3) Finish first-time setup on this machine. Open
        http://127.0.0.1:8080
      cotfea-client listens on 0.0.0.0:8080 by default; use the loopback URL
      above for first-time setup. Set the server address to
@@ -279,25 +283,37 @@ print_next() {
      cotfea-server listens on 127.0.0.1:8081 only.
      Create the administrator and confirm setup finished.
 
-  3) Only then configure a reverse proxy. Doing this earlier exposes the
+  4) Only then configure a reverse proxy. Doing this earlier exposes the
      uninitialized server to another Origin (decision 21 / 裁决 21).
 
- Service helper (server package):
+ Service helper (server package; run it as the same user, not with sudo):
    cotfea-service status | start | stop | restart | daemon-reload | env
-   Do not run "cotfea-service run" yourself; systemd ExecStart does that.
-   systemctl status cotfea-server cotfea-client
+   Do not run "cotfea-service run" yourself; the user unit's ExecStart does that.
+   systemctl --user status cotfea-server.service cotfea-client.service
 
  Check:
    ss -ltnp | grep 8081
    curl http://127.0.0.1:8081/api/_core/v1/meta
  8081 should be bound to 127.0.0.1 only.
+ One host can bind 127.0.0.1:8081 only once. A second user's service will
+ fail to listen until the first one is stopped. Each user has a separate
+ account store under their own state directory.
 EOF
   elif [ "$want_server" -eq 1 ]; then
     cat <<'EOF'
-  1) Start the server when you are ready:
-       sudo systemctl enable --now cotfea-server
+  1) Start the server when you are ready. Do not use sudo here:
+       systemctl --user daemon-reload
+       systemctl --user enable --now cotfea-server.service
+     The account that runs those commands owns the process and the terminal
+     shell. The service refuses to run as root.
+     Config: ${XDG_CONFIG_HOME:-~/.config}/cotfea/config.json
+     Data:   ${XDG_STATE_HOME:-~/.local/state}/cotfea
 
-  2) cotfea-server listens on 127.0.0.1:8081 only. cotfea-client was not
+  2) To keep it running after that user logs out, an administrator runs this
+     once. This installer does not enable linger:
+       sudo loginctl enable-linger <that-user>
+
+  3) cotfea-server listens on 127.0.0.1:8081 only. cotfea-client was not
      installed; that package listens on 0.0.0.0:8080 by default. Finish
      first-time setup from a cotfea-client before any reverse proxy
      (decision 21 / 裁决 21). After the client is installed, open
@@ -305,13 +321,13 @@ EOF
      and set the server address to
        http://127.0.0.1:8081
 
-  3) Only then configure a reverse proxy. Doing this earlier exposes the
+  4) Only then configure a reverse proxy. Doing this earlier exposes the
      uninitialized server to another Origin.
 
- Service helper (this package):
+ Service helper (this package; run it as the same user, not with sudo):
    cotfea-service status | start | stop | restart | daemon-reload | env
-   Do not run "cotfea-service run" yourself; systemd ExecStart does that.
-   systemctl status cotfea-server
+   Do not run "cotfea-service run" yourself; the user unit's ExecStart does that.
+   systemctl --user status cotfea-server.service
 
  Check:
    ss -ltnp | grep 8081
@@ -320,10 +336,17 @@ EOF
 EOF
   else
     cat <<'EOF'
-  1) Start the client when you are ready:
-       sudo systemctl enable --now cotfea-client
+  1) Start the client when you are ready. Do not use sudo here:
+       systemctl --user daemon-reload
+       systemctl --user enable --now cotfea-client.service
+     The account that runs those commands owns the process. The service
+     refuses to run as root.
 
-  2) cotfea-client listens on 0.0.0.0:8080 by default. Open
+  2) To keep it running after that user logs out, an administrator runs this
+     once. This installer does not enable linger:
+       sudo loginctl enable-linger <that-user>
+
+  3) cotfea-client listens on 0.0.0.0:8080 by default. Open
        http://127.0.0.1:8080
      cotfea-server was not installed. That package listens on
      127.0.0.1:8081 only. Point the page at your cotfea-server. On this
@@ -332,7 +355,7 @@ EOF
      Finish the server's first-time setup before any reverse proxy
      (decision 21 / 裁决 21).
 
-  3) systemctl status cotfea-client
+  4) systemctl --user status cotfea-client.service
 EOF
   fi
   echo
@@ -375,29 +398,115 @@ http_get() {
   printf '%s' "$code" | tr -d '[:space:]'
 }
 
+# GitHub release JSON, parsed with awk so installation does not need Node.
+# tag_name is unique. An asset URL is the first browser_download_url after
+# the matching "name" string (GitHub lists name before that URL; the
+# uploader object in between has its own "name", which is not the filename).
 read_tag() {
-  node -e '
-    const fs = require("fs");
-    let data;
-    try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-    catch (e) { process.exit(2); }
-    if (!data || typeof data.tag_name !== "string" || !data.tag_name) process.exit(3);
-    process.stdout.write(data.tag_name);
-  ' "$1"
+  _tag=$(tr '\n' ' ' < "$1" | awk '
+    {
+      s = $0
+      key = "\"tag_name\""
+      while (1) {
+        i = index(s, key)
+        if (i == 0) exit 3
+        rest = substr(s, i + length(key))
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { rest = substr(rest, 2); continue }
+          break
+        }
+        if (substr(rest, 1, 1) != ":") { s = substr(s, i + length(key)); continue }
+        rest = substr(rest, 2)
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { rest = substr(rest, 2); continue }
+          break
+        }
+        if (substr(rest, 1, 1) != "\"") { s = substr(s, i + length(key)); continue }
+        rest = substr(rest, 2)
+        out = ""
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == "\\") { out = out substr(rest, 2, 1); rest = substr(rest, 3); continue }
+          if (c == "\"") { printf "%s", out; exit 0 }
+          out = out c
+          rest = substr(rest, 2)
+        }
+        exit 2
+      }
+    }
+  ') || return $?
+  [ -n "$_tag" ] || return 3
+  printf '%s' "$_tag"
 }
 
 read_asset_url() {
-  node -e '
-    const fs = require("fs");
-    let data;
-    try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-    catch (e) { process.exit(2); }
-    const name = process.argv[2];
-    const assets = data && Array.isArray(data.assets) ? data.assets : [];
-    const hit = assets.find((a) => a && a.name === name);
-    if (!hit || typeof hit.browser_download_url !== "string" || !hit.browser_download_url) process.exit(3);
-    process.stdout.write(hit.browser_download_url);
-  ' "$1" "$2"
+  _url=$(tr '\n' ' ' < "$1" | awk -v want="$2" '
+    {
+      s = $0
+      key = "\"name\""
+      while (1) {
+        i = index(s, key)
+        if (i == 0) exit 3
+        rest = substr(s, i + length(key))
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { rest = substr(rest, 2); continue }
+          break
+        }
+        if (substr(rest, 1, 1) != ":") { s = substr(s, i + length(key)); continue }
+        rest = substr(rest, 2)
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { rest = substr(rest, 2); continue }
+          break
+        }
+        if (substr(rest, 1, 1) != "\"") { s = substr(s, i + length(key)); continue }
+        rest = substr(rest, 2)
+        val = ""
+        while (length(rest) > 0) {
+          c = substr(rest, 1, 1)
+          if (c == "\\") { val = val substr(rest, 2, 1); rest = substr(rest, 3); continue }
+          if (c == "\"") { rest = substr(rest, 2); break }
+          val = val c
+          rest = substr(rest, 2)
+        }
+        if (val != want) { s = rest; continue }
+        ukey = "\"browser_download_url\""
+        j = index(rest, ukey)
+        if (j == 0) exit 3
+        urest = substr(rest, j + length(ukey))
+        while (length(urest) > 0) {
+          c = substr(urest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { urest = substr(urest, 2); continue }
+          break
+        }
+        if (substr(urest, 1, 1) != ":") exit 3
+        urest = substr(urest, 2)
+        while (length(urest) > 0) {
+          c = substr(urest, 1, 1)
+          if (c == " " || c == "\t" || c == "\r") { urest = substr(urest, 2); continue }
+          break
+        }
+        if (substr(urest, 1, 1) != "\"") exit 3
+        urest = substr(urest, 2)
+        url = ""
+        while (length(urest) > 0) {
+          c = substr(urest, 1, 1)
+          if (c == "\\") { url = url substr(urest, 2, 1); urest = substr(urest, 3); continue }
+          if (c == "\"") break
+          url = url c
+          urest = substr(urest, 2)
+        }
+        if (url == "") exit 3
+        printf "%s", url
+        exit 0
+      }
+    }
+  ') || return $?
+  [ -n "$_url" ] || return 3
+  printf '%s' "$_url"
 }
 
 accept_version() {
@@ -425,7 +534,7 @@ After a v* tag is pushed, or the Release workflow is run, this works:
 
 fetch_latest() {
   need curl
-  need node
+  need awk
   body=$tmp/release.json
   code=$(http_get "$body" "$API" api)
   case "$code" in
@@ -584,14 +693,6 @@ pkg_version() {
   esac
 }
 
-warn_nodejs_package() {
-  if ! dpkg -s nodejs >/dev/null 2>&1; then
-    printf '%s\n' \
-      'CotfeaOS install: the nodejs package is not recorded by dpkg (node may come from NodeSource, nvm, or a manual build).' \
-      'Depends: nodejs (>= 18) is satisfied only by a package. If dpkg -i fails, install that package or run apt-get -f install.' >&2
-  fi
-}
-
 install_debs() {
   dpkg_ok=0
   if [ "$want_client" -eq 1 ]; then
@@ -617,16 +718,20 @@ install_debs() {
     fi
     printf 'CotfeaOS install: dpkg reported a dependency problem; running apt-get install -f\n' >&2
     if ! DEBIAN_FRONTEND=noninteractive apt-get install -f -y; then
-      die "apt-get install -f failed. Ubuntu 22.04's nodejs package is 12.22.9 and does not satisfy Depends: nodejs (>= 18). Install Node.js >= 18 from NodeSource, or use Debian 12 / Ubuntu 24.04."
+      die "apt-get install -f failed. These packages do not depend on nodejs; fix the reported dependency and retry."
     fi
   fi
   if [ "$want_server" -eq 1 ]; then
     dpkg -s cotfea-server > "$tmp/server.status"
-    grep -qxF 'Depends: nodejs (>= 18)' "$tmp/server.status" || die "installed cotfea-server does not declare Depends: nodejs (>= 18)"
+    if grep -E -q '^Depends:.*nodejs' "$tmp/server.status"; then
+      die "installed cotfea-server declares a dependency on nodejs. Installation must not require Node.js."
+    fi
   fi
   if [ "$want_client" -eq 1 ]; then
     dpkg -s cotfea-client > "$tmp/client.status"
-    grep -qxF 'Depends: nodejs (>= 18)' "$tmp/client.status" || die "installed cotfea-client does not declare Depends: nodejs (>= 18)"
+    if grep -E -q '^Depends:.*nodejs' "$tmp/client.status"; then
+      die "installed cotfea-client declares a dependency on nodejs. Installation must not require Node.js."
+    fi
   fi
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then
     printf 'CotfeaOS install: installed both packages with dpkg\n'
@@ -636,18 +741,13 @@ install_debs() {
     printf 'CotfeaOS install: installed cotfea-client with dpkg\n'
   fi
   if [ "$want_server" -eq 1 ]; then
-    printf 'CotfeaOS install: /etc/cotfea/config.json is the server conffile; /var/lib/cotfea is the data directory\n'
+    printf 'CotfeaOS install: server config and data are created for the user who starts the service (default ~/.config/cotfea and ~/.local/state/cotfea)\n'
   fi
 }
 
 member_allowed() {
   case "$1" in
     ./usr|./usr/*) return 0 ;;
-    ./etc|./etc/cotfea|./etc/cotfea/*) return 0 ;;
-    ./lib|./lib/systemd|./lib/systemd/system) return 0 ;;
-    ./lib/systemd/system/cotfea-server.service) return 0 ;;
-    ./lib/systemd/system/cotfea-client.service) return 0 ;;
-    ./var|./var/lib|./var/lib/cotfea|./var/lib/cotfea/*) return 0 ;;
   esac
   return 1
 }
@@ -713,12 +813,15 @@ prepare_tree() {
   if [ "$kind" = "server" ]; then
     [ -f "$stage/usr/lib/cotfea-server/server.mjs" ] || die "archive is missing usr/lib/cotfea-server/server.mjs"
     [ -f "$stage/usr/bin/cotfea-service" ] || die "archive is missing usr/bin/cotfea-service"
-    [ -f "$stage/etc/cotfea/config.json" ] || die "archive is missing etc/cotfea/config.json"
-    [ -f "$stage/lib/systemd/system/cotfea-server.service" ] || die "archive is missing cotfea-server.service"
+    [ -f "$stage/usr/lib/cotfea-server/resolve-node.sh" ] || die "archive is missing resolve-node.sh"
+    [ -f "$stage/usr/lib/cotfea-server/config.example.json" ] || die "archive is missing config.example.json"
+    [ -f "$stage/usr/lib/systemd/user/cotfea-server.service" ] || die "archive is missing cotfea-server.service"
   else
     [ -f "$stage/usr/lib/cotfea-client/serve.mjs" ] || die "archive is missing usr/lib/cotfea-client/serve.mjs"
     [ -d "$stage/usr/share/cotfea-client" ] || die "archive is missing usr/share/cotfea-client"
-    [ -f "$stage/lib/systemd/system/cotfea-client.service" ] || die "archive is missing cotfea-client.service"
+    [ -f "$stage/usr/bin/cotfea-client" ] || die "archive is missing usr/bin/cotfea-client"
+    [ -f "$stage/usr/lib/cotfea-client/resolve-node.sh" ] || die "archive is missing resolve-node.sh"
+    [ -f "$stage/usr/lib/systemd/user/cotfea-client.service" ] || die "archive is missing cotfea-client.service"
   fi
 }
 
@@ -733,33 +836,26 @@ prepare_selected_trees() {
   fi
 }
 
-cotfea_user_exists() {
-  if command -v getent >/dev/null 2>&1; then
-    getent passwd cotfea >/dev/null 2>&1
-  else
-    grep -q '^cotfea:' /etc/passwd 2>/dev/null
-  fi
-}
-
-ensure_cotfea_user() {
-  if cotfea_user_exists; then
-    return 0
-  fi
-  if command -v adduser >/dev/null 2>&1; then
-    adduser --system --group --no-create-home \
-      --home /var/lib/cotfea \
-      --gecos "CotfeaOS service account" \
-      --shell /usr/sbin/nologin cotfea \
-      || die "could not create the cotfea system user"
-  elif command -v useradd >/dev/null 2>&1; then
-    useradd --system --user-group --no-create-home \
-      --home-dir /var/lib/cotfea \
-      --comment "CotfeaOS service account" \
-      --shell /usr/sbin/nologin cotfea \
-      || die "could not create the cotfea system user"
-  else
-    die "adduser or useradd is required to create the cotfea system user"
-  fi
+# Reload already-running user managers so the new unit files are visible.
+# Does not enable, start, or enable-linger. Install-time identity is not
+# the runtime identity.
+reload_user_managers() {
+  [ -d /run/systemd/system ] || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  command -v runuser >/dev/null 2>&1 || return 0
+  command -v getent >/dev/null 2>&1 || return 0
+  for dir in /run/user/*; do
+    [ -d "$dir" ] || continue
+    uid=${dir##*/}
+    case "$uid" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    [ -S "$dir/systemd/private" ] || continue
+    user=$(getent passwd "$uid" | awk -F: 'NR==1 { print $1; exit }')
+    [ -n "$user" ] || continue
+    runuser -u "$user" -- env XDG_RUNTIME_DIR="$dir" \
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+  done
 }
 
 copy_tree() {
@@ -771,38 +867,19 @@ copy_tree() {
 }
 
 apply_trees() {
-  ensure_cotfea_user
-  kept=0
-  if [ "$want_server" -eq 1 ] && [ -f /etc/cotfea/config.json ]; then
-    cp -a /etc/cotfea/config.json "$tmp/config.json.keep"
-    kept=1
-    rm -f "$server_stage/etc/cotfea/config.json"
-  fi
   if [ "$want_client" -eq 1 ]; then
     copy_tree "$client_stage" /
   fi
   if [ "$want_server" -eq 1 ]; then
     copy_tree "$server_stage" /
   fi
-  if [ "$kept" -eq 1 ]; then
-    mkdir -p /etc/cotfea
-    mv "$tmp/config.json.keep" /etc/cotfea/config.json
+  if [ "$want_server" -eq 1 ] && [ ! -x /usr/bin/cotfea-service ]; then
+    chmod 755 /usr/bin/cotfea-service
   fi
-  if [ "$want_server" -eq 1 ]; then
-    if command -v install >/dev/null 2>&1; then
-      install -d -o cotfea -g cotfea -m 0750 /var/lib/cotfea
-    else
-      mkdir -p /var/lib/cotfea
-      chown cotfea:cotfea /var/lib/cotfea
-      chmod 0750 /var/lib/cotfea
-    fi
-    if [ ! -x /usr/bin/cotfea-service ]; then
-      chmod 755 /usr/bin/cotfea-service
-    fi
+  if [ "$want_client" -eq 1 ] && [ ! -x /usr/bin/cotfea-client ]; then
+    chmod 755 /usr/bin/cotfea-client
   fi
-  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || true
-  fi
+  reload_user_managers
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then
     printf 'CotfeaOS install: unpacked both tarballs onto /\n'
   elif [ "$want_server" -eq 1 ]; then
@@ -811,16 +888,13 @@ apply_trees() {
     printf 'CotfeaOS install: unpacked the cotfea-client tarball onto /\n'
   fi
   printf 'CotfeaOS install: these files are not registered with dpkg\n'
-  if [ "$want_server" -eq 1 ]; then
-    printf 'CotfeaOS install: /etc/cotfea/config.json was kept if it already existed\n'
-  fi
+  printf 'CotfeaOS install: no system account was created. Config and data belong to the user who starts the service.\n'
 }
 
 finish_install() {
   print_banner
   require_root
   if [ "$install_kind" = "deb" ]; then
-    warn_nodejs_package
     install_debs
   else
     apply_trees
@@ -836,7 +910,6 @@ names_for_release() {
 }
 
 do_download() {
-  require_node
   fetch_latest
   printf 'CotfeaOS install: latest stable release is %s (%s), %s\n' "$tag" "$arch" "$(component_phrase)"
   download_sums
@@ -949,12 +1022,10 @@ Or, after a GitHub Release exists: curl -fsSL ${INSTALL_URL} | sudo sh"
     fi
     prepare_selected_trees
   fi
-  require_node
   finish_install
 }
 
 do_online() {
-  require_node
   fetch_latest
   printf 'CotfeaOS install: latest stable release is %s (%s), %s\n' "$tag" "$arch" "$(component_phrase)"
   download_sums

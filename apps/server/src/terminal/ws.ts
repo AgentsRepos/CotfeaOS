@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import type { Context } from 'hono';
 import type { UpgradeWebSocket, WSContext, WSEvents } from 'hono/ws';
 import type { Store } from '../db/store.js';
@@ -155,15 +156,24 @@ function spawnPty(
   rows: number,
   socket: WsSocket,
 ): PtySession {
-  // Shell identity = the service's Linux user (non-root `cotfea`). No uid/gid
-  // override, no account mapping, no sudo wrapper, no sandbox.
+  // Shell identity = the Linux user who started this process with
+  // systemctl --user. No uid/gid override, no account mapping, no sudo
+  // wrapper, no sandbox. The shell starts in that user's home.
+  const home = process.env.HOME?.trim();
+  let cwd = config.dataDir;
+  if (home) cwd = home;
+  else {
+    try {
+      cwd = homedir();
+    } catch {
+      cwd = config.dataDir;
+    }
+  }
   const term = pty.spawn(config.terminal.shell, [], {
     name: 'xterm-256color',
     cols,
     rows,
-    // dataDir is pre-created by the deb and owned by cotfea. A system
-    // account's HOME may be /nonexistent under ProtectSystem=strict.
-    cwd: config.dataDir,
+    cwd,
     env: { ...process.env } as Record<string, string>,
   });
 

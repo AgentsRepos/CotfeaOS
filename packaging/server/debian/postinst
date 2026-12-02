@@ -1,17 +1,35 @@
 #!/bin/sh
 # postinst for cotfea-server
 #
-# Policy (baseline v3.1 / AC-1): installation ONLY reloads systemd units.
-# It MUST NOT enable or start the service. The operator enables it explicitly
-# after finishing the first-time setup on localhost (see install.sh).
+# Policy (AC-1): installation ONLY reloads already-running user managers so
+# the new unit file is visible. It MUST NOT enable or start the service, and
+# it MUST NOT enable linger. The operator enables it explicitly, as the user
+# who should own the process, after finishing first-time setup on localhost.
 set -e
+
+# Talk to each running user manager. Never the system manager, never linger.
+reload_user_managers() {
+    [ -d /run/systemd/system ] || return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    command -v runuser >/dev/null 2>&1 || return 0
+    command -v getent >/dev/null 2>&1 || return 0
+    for dir in /run/user/*; do
+        [ -d "$dir" ] || continue
+        uid=${dir##*/}
+        case "$uid" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        [ -S "$dir/systemd/private" ] || continue
+        user=$(getent passwd "$uid" | awk -F: 'NR==1 { print $1; exit }')
+        [ -n "$user" ] || continue
+        runuser -u "$user" -- env XDG_RUNTIME_DIR="$dir" \
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+    done
+}
 
 case "$1" in
     configure)
-        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-            # Tolerate failure in chroots/containers without a running systemd.
-            systemctl daemon-reload || true
-        fi
+        reload_user_managers
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)
         ;;
