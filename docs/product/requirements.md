@@ -338,6 +338,6 @@ Node 仍是**运行时**外部依赖（>= 18），不打进 deb，不锁 22。�
 - `install.sh` 只用 shell。在线安装用 awk 读 GitHub Release JSON，不调用 `node`。
 - 安装前不检查 Node，缺 Node 也不失败。
 - 两个 deb **不再** `Depends: nodejs (>= 18)`。没有系统 nodejs 包时 `dpkg -i` 仍然成功。
-- 启动时由 `cotfea-service` / `cotfea-client` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是 PATH 与 `/usr/local/bin` `/usr/bin`。系统 Node 不能盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
+- 启动时由 `cotfea-service` / `cotfea-client` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
 - root 的 PATH 不参与。`sudo systemctl --user` 会被拒绝。
 - Ubuntu 22.04 官方源 Node 12.22.9 不再挡住安装。那个用户若没有 Node >= 18，服务启动时会失败并说明原因。这是启动前提，不是安装步骤，也不算「改配置」。

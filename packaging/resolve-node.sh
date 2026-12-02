@@ -10,9 +10,10 @@
 #   1. COTFEA_NODE, if the operator set it (no fallback when it is unusable)
 #   2. the version manager's selected default (nvm, fnm, volta, asdf, nodenv, n)
 #   3. the newest nvm or fnm install that is still >= 18
-#   4. node on PATH, then /usr/local/bin and /usr/bin, when it is >= 18
+#   4. node on the current PATH, when it is >= 18
 # A system node must not hide the user's own nvm/fnm install. systemd --user
-# puts /usr/local/bin on PATH even when the interactive shell uses nvm.
+# already puts /usr/local/bin and /usr/bin on PATH, so those are found here
+# without a separate hardcoded lookup.
 
 node_ok() {
     bin=$1
@@ -172,9 +173,6 @@ path_node() {
     if [ -n "$found" ]; then
         try_bin "$found" && return 0
     fi
-    try_bin /usr/local/bin/node && return 0
-    try_bin /usr/bin/node && return 0
-    try_bin /usr/bin/nodejs && return 0
     return 1
 }
 
