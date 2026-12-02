@@ -504,9 +504,19 @@ jobs:
           test -f /home/tester/.config/cotfea/config.json
           test -d /home/tester/.local/state/cotfea
           echo keep > /home/tester/.local/state/cotfea/.ci-marker
-          tr '\0' ' ' < /proc/"$SERVER_PID"/cmdline > /tmp/server.cmdline
+          # $! 是 runuser。它不替换自己，真正的 node 是它的子进程。
+          service_node_pid() {
+            ps -o pid= --ppid "$1" | awk 'NR==1 { print $1 }'
+          }
+          NODE_PID=$(service_node_pid "$SERVER_PID")
+          CLIENT_NODE=$(service_node_pid "$CLIENT_PID")
+          [ -n "$NODE_PID" ] || { echo 'server 没有留下 node 子进程'; exit 1; }
+          [ -n "$CLIENT_NODE" ] || { echo 'client 没有留下 node 子进程'; exit 1; }
+          tr '\0' ' ' < /proc/"$NODE_PID"/cmdline > /tmp/server.cmdline
+          tr '\0' ' ' < /proc/"$CLIENT_NODE"/cmdline > /tmp/client.cmdline
           grep -q '/home/tester/.nvm/' /tmp/server.cmdline || { echo 'server 进程不是该用户的 nvm node'; cat /tmp/server.cmdline; exit 1; }
-          kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true
+          grep -q '/home/tester/.nvm/' /tmp/client.cmdline || { echo 'client 进程不是该用户的 nvm node'; cat /tmp/client.cmdline; exit 1; }
+          kill "$NODE_PID" "$CLIENT_NODE" "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true
           dpkg -r cotfea-client cotfea-server
           dpkg --purge cotfea-client cotfea-server
           test -e /home/tester/.local/state/cotfea/.ci-marker || { echo 'purge 删除了用户状态目录'; exit 1; }
