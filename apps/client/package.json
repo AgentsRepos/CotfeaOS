@@ -1,6 +1,6 @@
 {
   "name": "@cotfea/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "CotfeaOS Web desktop shell: Vue 3 static SPA + lightweight static server (no business logic)",

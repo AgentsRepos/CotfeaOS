@@ -578,6 +578,15 @@
 - client 包自带同一份脚本。只装 client 时，若 `/usr/bin/cotfea-service` 还不存在，postinst 把它链接到 client 包里的副本。server 包仍然拥有 `/usr/bin/cotfea-service`。
 - unit：server `ExecStart=/usr/bin/cotfea-service run server`；client `ExecStart=/usr/lib/cotfea-client/cotfea-service run client`。不再有 `/usr/bin/cotfea-client`。
 
+## 2026-12-02 · 软件版本 0.2.0
+
+- 全仓当前软件版本从 `0.1.0` 升到 `0.2.0`。不用 `0.1.1`，是因为变更 18～20 相对 `0.1.0` 已经是破坏性变更：systemd 用户服务、安装不再依赖 Node、配置/数据路径与运行身份都变了。
+- 根 `package.json`、client / server / terminal 的 `package.json`、terminal `manifest.json`、`SERVER_VERSION` 与 `MIN_CLIENT_VERSION` 同步为 `0.2.0`。deb 的 `Version` 仍由 `scripts/build.mjs` 从根 `package.json` 注入，不另写死。
+- `API_VERSION` 仍是 `v1`。版本字段仍只返回，不做门禁（裁决 25）。Node 仍是运行时外部依赖 >= 18，不打进 deb，不锁 22。账号库仍是纯 JSON。server 默认仍是 `127.0.0.1`。安装脚本仍不自动 enable / start。两包仍可独立安装。
+- `.github/workflows/release.yml` 生成的说明写明相对 `0.1.0` 不能原样升级，包括不会自动搬走 `/var/lib/cotfea` 里的旧账号库。
+- 本次只同步版本号与发版说明。不打 tag，不发布 GitHub Release。标签 `v0.2.0` 在本变更合进 main 之后由人工推送，已有的 `release.yml` 在 `v*` 标签上发布 4 个 deb、4 个 tarball 和 `SHA256SUMS`。
+- 裁决 26 的历史记录仍写当时统一到 `0.1.0`，不改写成 `0.2.0`。`scripts/test-install.sh` 里的 `0.1.0` 是伪造 Release 的文件名，不读取包版本，因此不动。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
@@ -585,7 +594,7 @@
   CSP 粒度、终端判定命令集最终取值。
 - 是否单列 `docs/architecture/`（产品文档语言已定稿，见变更 6）。
 - 资源目标实测（arm64 板）。两包共写 `/etc/cotfea/` 已由变更 18 取消：配置和数据按启动用户分开。
-- 基线 v3.1 的 CI 验证结果与首版 release 版本号。
+- 基线 v3.1 的 CI 验证结果。首版软件版本已定为 `0.2.0`（见上文「软件版本 0.2.0」）；打 tag 与 GitHub Release 仍未做。
 - ~~首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库~~ **已完成**：
   `pnpm-lock.yaml` 已在仓库中，三处安装入口走 `--frozen-lockfile`。裁决 28 的
   无锁文件分支仍留在脚本里。
