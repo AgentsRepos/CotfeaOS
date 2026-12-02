@@ -200,7 +200,13 @@ set -e
 [ "$rc" -eq 2 ] || fail "daemon-reload with a service name exited $rc"
 printf 'ok daemon-reload takes no service name\n'
 
-out=$(env PATH="$idbin:$workdir/path" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" "$helper" env server)
+# Drop the runner's XDG_* and systemd directory variables. Otherwise env
+# honors those and the default ~/.config / ~/.local/state paths never appear.
+out=$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME \
+  -u CONFIGURATION_DIRECTORY -u STATE_DIRECTORY \
+  -u COTFEA_CONFIG -u COTFEA_DATA_DIR \
+  PATH="$idbin:$workdir/path" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" \
+  "$helper" env server)
 printf '%s\n' "$out" | grep -q "export COTFEA_SYSTEMD='user'" || fail "env did not mark user systemd"
 printf '%s\n' "$out" | grep -q "$home/.config/cotfea/config.json" || fail "env config path is not XDG"
 printf '%s\n' "$out" | grep -q "$home/.local/state/cotfea" || fail "env data path is not XDG state"
