@@ -541,13 +541,50 @@
 - 本次改动不创建 tag，也不发布 GitHub Release。在线安装仍然只读取已有的稳定 Release；
   如果当时没有稳定 Release，命令会失败并提示本地构建。
 
+## 2026-12-02 · 变更 18：systemd 用户服务（纠正 `User=cotfea`）
+
+- 用户纠正「非 root 就可以」。原先落地成系统 unit 的 `User=cotfea` 并创建专用系统账号。
+  现改为 systemd 用户服务：谁执行 `systemctl --user`，进程和终端 shell 就是谁，并且不是 root。
+  不是「谁执行安装脚本，就用谁的身份跑」。
+- unit 移到 `/usr/lib/systemd/user/`，去掉 `User=` / `Group=`，不再创建 `cotfea` 账号。
+  配置默认 `~/.config/cotfea/config.json`，数据默认 `~/.local/state/cotfea`
+  （尊重 `XDG_CONFIG_HOME` / `XDG_STATE_HOME`，以及 systemd 的
+  `ConfigurationDirectory=` / `StateDirectory=`）。
+- `cotfea-service` 的 start/stop/restart/status/daemon-reload 改为 `systemctl --user`，并拒绝 root。
+  client 用 `/usr/bin/cotfea-client` 启动。uid 0 退出 78。
+- 安装说明写明 `loginctl enable-linger`。安装脚本和 postinst 不替用户开启 linger，
+  也不自动 enable / start。
+- 监听不变：server `127.0.0.1:8081`，client 默认 `0.0.0.0:8080`。
+- 裁决 30。同步 requirements、acceptance、decisions、delivery-plan、user-stories、
+  产品 README、根 README 双语与组件 README。
+
+## 2026-12-02 · 变更 19：安装不依赖 Node.js
+
+- `install.sh` 不再调用 `node` 解析 GitHub Release JSON（改为 awk），安装前也不再
+  `require_node`。找不到 Node 不会让安装失败。
+- 两个 deb 去掉 `Depends: nodejs (>= 18)`。没有系统 nodejs 包时 `dpkg -i` 仍然成功。
+- Node >= 18 仍是运行时外部依赖，不打包、不锁 22。由执行 `systemctl --user` 的那个用户
+  提供。启动脚本查找 PATH，以及 nvm、fnm、volta、asdf、nodenv、n 的常见路径，不用 root 的 PATH。
+- 裁决 31，收窄方案 A 的安装依赖，不改变「Node 是外部环境」本身。
+- 同步测试、CI 冒烟、Taskfile、README 与产品文档。本次不打 tag，不发布 GitHub Release。
+
+## 2026-12-02 · 变更 20：一个 cotfea-service 管两个服务
+
+- `cotfea-service` 同时管理 `server` 和 `client`，不再只有 server 的系统级操作，也不再另设一套 client 管理命令。
+- `start` / `stop` / `restart` / `status` / `enable` / `disable` / `run` / `env` 必须带且只带一个服务名，例如 `cotfea-service enable --now server`、`cotfea-service start client`。省略服务名或一次写两个名字都会报错，不会默认操作两个。
+- `enable` 和 `disable` 可以加 `--now`，仍然只动那一个服务。
+- `daemon-reload` 重载当前用户的 systemd manager，不带服务名。
+- 仍然拒绝 root，只走 `systemctl --user`，不执行 `loginctl enable-linger`。安装脚本不自动 enable / start，说明里也改成两条分开的命令。
+- client 包自带同一份脚本。只装 client 时，若 `/usr/bin/cotfea-service` 还不存在，postinst 把它链接到 client 包里的副本。server 包仍然拥有 `/usr/bin/cotfea-service`。
+- unit：server `ExecStart=/usr/bin/cotfea-service run server`；client `ExecStart=/usr/lib/cotfea-client/cotfea-service run client`。不再有 `/usr/bin/cotfea-client`。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
 - `serverId` 生成规则、`apiVersion` 兼容跨度、`init.lock` 与纯 JSON 账号库落地细节、
   CSP 粒度、终端判定命令集最终取值。
 - 是否单列 `docs/architecture/`（产品文档语言已定稿，见变更 6）。
-- 资源目标实测（arm64 板）、两包共写 `/etc/cotfea/` 的目录归属与 `Suggests`。
+- 资源目标实测（arm64 板）。两包共写 `/etc/cotfea/` 已由变更 18 取消：配置和数据按启动用户分开。
 - 基线 v3.1 的 CI 验证结果与首版 release 版本号。
 - ~~首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库~~ **已完成**：
   `pnpm-lock.yaml` 已在仓库中，三处安装入口走 `--frozen-lockfile`。裁决 28 的

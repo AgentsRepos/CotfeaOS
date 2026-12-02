@@ -38,17 +38,17 @@
 
 | 包 | 监听 | 落地目录 | unit |
 |---|---|---|---|
-| `cotfea-server` | `127.0.0.1:8081`（仅回环，对外由使用者自行反代） | `/usr/bin/cotfea-service`、`/usr/lib/cotfea-server/{server.mjs, pty/<abi>-linux-<arch>/pty.node}`、`/etc/cotfea/config.json`(conffile)、`/var/lib/cotfea` | `cotfea-server.service` |
-| `cotfea-client` | `:8080` | `/usr/share/cotfea-client`（SPA + 组件静态）、`/usr/lib/cotfea-client/serve.mjs` | `cotfea-client.service` |
+| `cotfea-server` | `127.0.0.1:8081`（仅回环，对外由使用者自行反代） | `/usr/bin/cotfea-service`、`/usr/lib/cotfea-server/{server.mjs, resolve-node.sh, pty/<abi>-linux-<arch>/pty.node}`。配置与数据在启动用户的 XDG 目录（默认 `~/.config/cotfea`、`~/.local/state/cotfea`） | `/usr/lib/systemd/user/cotfea-server.service` |
+| `cotfea-client` | `:8080` | `/usr/share/cotfea-client`（SPA + 组件静态）、`/usr/lib/cotfea-client/serve.mjs`、`/usr/lib/cotfea-client/cotfea-service` | `/usr/lib/systemd/user/cotfea-client.service` |
 
 浏览器取 client 静态（含 CSP）→ 首次填 server 地址 → 跨域 `Authorization: Bearer <token>`
-→ server 统一鉴权 → 纯 JSON 账号库；终端 WS → `node-pty` → bash（身份 = `cotfea`）。
-两包互不 `Depends`、可独立安装，两 unit 均 `User=cotfea`。
+→ server 统一鉴权 → 纯 JSON 账号库；终端 WS → `node-pty` → bash（身份 = 执行 `systemctl --user` 的用户，且不是 root）。
+两包互不 `Depends`、可独立安装，也不 `Depends: nodejs`。两 unit 都是用户服务，没有 `User=`。
 
 ### 3.2 开箱即用来源校验（裁决 21，采纳架构侧选型 (c)）
 
 首次 `POST /setup/admin` 成功时，把**该请求的 Origin** 写入
-`/var/lib/cotfea/origins.json` 并锁定为唯一白名单项（仅登记一次、不自动追加），
+该用户状态目录的 `origins.json`（默认 `~/.local/state/cotfea/origins.json`）并锁定为唯一白名单项（仅登记一次、不自动追加），
 此后所有 `/api/*` 与 WS Upgrade 仅放行该 Origin，其余 403。白名单随账号库持久化、
 重启保持。未初始化窗口期 `OPTIONS` 与 `/setup/*`、`/meta` 放行任意 Origin。
 
@@ -61,7 +61,7 @@
 ### 3.3 认证与账号库
 
 - **长期 token**：`randomBytes(32)`，无过期 / 无刷新，仅登出或删账号失效；server 侧存
-  **SHA-256 指纹**（非明文）到 `/var/lib/cotfea/`，校验比对指纹，重启保持。
+  **SHA-256 指纹**（非明文）到该用户的状态目录，校验比对指纹，重启保持。
 - **scrypt**：随机 16B salt、N=16384/r=8/p=1，格式 `scrypt$salt$hash`，`timingSafeEqual`。
 - **纯 JS 原子 JSON**：写 `*.tmp.<pid>` → `fsync` → `renameSync` 原子替换；单文件一次替换即「事务」。
 - **setup 并发防护**：`init.lock` 以 `O_EXCL` 独占创建 → 写前二次校验 `initialized`
@@ -119,7 +119,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
 - **client**：`apps/terminal` 的 xterm.js 窗口，`backend` 指向 `/api/terminal/v1`；
   输入 / 输出 / resize 经 WS 帧。
 - **server**：`node-pty` + Hono Node WebSocket（`@hono/node-ws` / `ws`；上一选型为 Fastify WebSocket）；固定 `bash`（`config.json: terminal.shell` 可改）；
-  shell 身份 = 非 root `cotfea`，无账号映射 / sudo / 沙箱。
+  shell 身份 = 执行 `systemctl --user` 的非 root 用户，无账号映射 / sudo / 沙箱。
 - **鉴权（裁决 20）**：WS 建连后**首帧认证消息**携带 token → 校验通过才 `spawn`；
   失败即关闭 WS、**不创建 PTY、无 shell 输出**。token 不进 URL / query / 日志。
   不用一次性 ticket。
@@ -132,7 +132,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
 
 ### 3.7 Node 外部环境方案 A（裁决 23）
 
-- 两包 `Depends: nodejs (>= 18)`，**不 vendor Node、不锁 22**；config / helper 不硬编码 Node 路径。
+- 两包**不** `Depends: nodejs`，**不 vendor Node、不锁 22**；安装不需要 Node。启动脚本在该用户环境里解析 Node >= 18（含 nvm/fnm 等），不硬编码 Node 路径，也不用 root 的 PATH。
 - **node-pty 不基于 N-API**（架构侧核实：仍用 NAN、官方要求本地编译、社区以
   `node-gyp rebuild` 解决二进制不兼容）⇒ 不可假定跨 Node 大版本 ABI 稳定。
 - **编译矩阵**：`Node 18/20/22 × amd64/arm64` = 6 份 `.node`，按 `node-gyp-build` 约定
@@ -155,15 +155,12 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
     6 份、经 `apps/server/build.mjs` 的 ABI 惰性加载 shim 使用，workspace 安装期
     无需编译，误放行反而会在缺编译工具链的 job 触发 node-gyp 失败。
   目录树 → `dpkg-deb --build` 出 2 个 `.deb` → 各出 `tar.gz` → `sha256sum` 生成 `SHA256SUMS`。
-- **`cotfea-service` 七子命令**：`run`（前台 `exec` Node、不 fork，由 `ExecStart` 调用）/
-  `start|stop|restart|status`（转 systemctl）/ `daemon-reload` / `env`。
-- **unit 要点**：`Type=simple`、`User=cotfea`、`Restart=on-failure`、
-  `NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`；server 加
-  `ReadWritePaths=/var/lib/cotfea`、`Environment=COTFEA_CONFIG=/etc/cotfea/config.json`；
-  client `ExecStart=/usr/bin/env node /usr/lib/cotfea-client/serve.mjs`、无写路径
-  （裁决 27：systemd 要求首个 token 为绝对路径，但 §3.7 又禁止硬编码 Node 路径；
-   `/usr/bin/env` 是绝对路径、`node` 由 env 在默认 PATH 解析，两条约束兼顾）。
-  `postinst` 两包**只 `daemon-reload`，不 enable / start**。
+- **`cotfea-service` 一个命令管两个服务**：`start|stop|restart|status|enable|disable|run|env` 必须带且只带 `server` 或 `client`；`enable`/`disable` 可加 `--now`，仍只动那一个；`daemon-reload` 不带服务名。全部走 `systemctl --user`，拒绝 root，不 enable-linger。`run` 由 `ExecStart` 前台调用。
+- **unit 要点**：用户服务，`Type=simple`、无 `User=`、`Restart=on-failure`、
+  `RestartPreventExitStatus=78`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`、
+  `WantedBy=default.target`；server 加 `StateDirectory=cotfea`、`ConfigurationDirectory=cotfea`、
+  `ReadWritePaths=%h`；server `ExecStart=/usr/bin/cotfea-service run server`；client `ExecStart=/usr/lib/cotfea-client/cotfea-service run client`。
+  `postinst` 两包**只对已运行的用户 manager 做 `systemctl --user daemon-reload`，不 enable / start，不 enable-linger**。
 - **workflow**：`ci.yml`（lint / typecheck / build + 原生模块编译冒烟 + deb 构建与
   `dpkg-deb -c` 校验）为实际验证入口；`release.yml`：`on push tags v*` +
   `workflow_dispatch` → matrix `[amd64,arm64]` → `build.mjs --arch` → upload-artifact
@@ -233,17 +230,18 @@ CotfeaOS/
 验独立工程；
 ② `node scripts/build.mjs --arch amd64`（另 arm64）→ 2 deb + tar.gz + SHA256SUMS，
 `sha256sum -c`；③ 干净 Debian 12 `dpkg -i` 两包，`dpkg-deb -c` 核对布局、
-`dpkg -s` 核对 `Depends: nodejs`，确认两 unit inactive；④ **仅在页面填 server 地址**，
-确认无需编辑任何 CORS 文件即能 setup；⑤ `systemctl enable --now` 两服务，
-`journalctl -u ... -f` 无错，`ss -ltnp` 确认 8081 仅 `127.0.0.1`；
+`dpkg -s` 核对**没有** `Depends: nodejs`，确认两用户 unit 未 enable；④ **仅在页面填 server 地址**，
+确认无需编辑任何 CORS 文件即能 setup；⑤ 普通用户分别执行 `cotfea-service enable --now server` 与 `cotfea-service enable --now client`
+（不要 sudo；需要常驻时另行 `loginctl enable-linger`），
+`journalctl --user -u ... -f` 无错，`ss -ltnp` 确认 8081 仅 `127.0.0.1`；
 ⑥ 首访 `/setup` 建管理员 → 登录 → 桌面，开 ≥2 窗并逐项测拖拽移动、点击置顶 /
 焦点态、三按钮、最小化后从任务栏恢复（不新建实例、实例数不变），xterm 执行
-`whoami`（应 `cotfea`）、`bash --version`；⑦ 关窗 / 断连 / 刷新后 `ps -ef`
-确认无孤儿 bash / PTY 进程组；⑧ `systemctl restart cotfea-server` 后刷新仍登录，
+`whoami`（应等于启动服务的用户，且不是 root）、`bash --version`；⑦ 关窗 / 断连 / 刷新后 `ps -ef`
+确认无孤儿 bash / PTY 进程组；⑧ `systemctl --user restart cotfea-server` 后刷新仍登录，
 登出后 `curl :8081/api/_core/v1/auth/me` → 401；⑨ `curl -X OPTIONS -H 'Origin: http://evil'`
 → 403，新机 `/setup/status` → false 且其余 API → 409；⑩ 无 token 的 WS 首帧认证
 → 关闭且不创建 PTY；`node -p process.versions.modules` 落在已编译 ABI 集合；
-⑪ 升级 deb 后账号 / 登录态 / conffile 保留，purge 验清理策略。
+⑪ 升级 deb 后该用户的账号库 / 登录态保留，purge 不删除 `~/.config/cotfea` 与 `~/.local/state/cotfea`。
 
 **CI 验证入口**：`ci.yml` 在 amd64 / arm64 runner 装 `build-essential python3`，
 按 Node 18/20/22 各编译 `.node` 并做加载冒烟，校验产物路径与
@@ -257,7 +255,7 @@ CotfeaOS/
 
 | 风险 / 限制 | 说明 | 处置 |
 |---|---|---|
-| **登录即宿主机命令执行**（最高危） | 真实 shell 无沙箱 / 审计 / 并发上限 | 非 root `cotfea`、回环 + 自行反代、Bearer + 首帧 WS 鉴权 + Origin 校验、README 显著警示 |
+| **登录即宿主机命令执行**（最高危） | 真实 shell 无沙箱 / 审计 / 并发上限 | 用户服务且拒绝 root、回环 + 自行反代、Bearer + 首帧 WS 鉴权 + Origin 校验、README 显著警示 |
 | 长期 token 无过期 | 泄露即长期有效直至登出 / 删账号 | 存指纹、反代启用 TLS（建议）、README 按长期凭据警示 |
 | setup 期 Origin 抢跑登记 | 恶意 Origin 抢先建管理员 | 先本机 setup 再对外反代（裁决 21）；二次确认列后续增强 |
 | 断网无 TCP FIN 时 PTY 残留 | WS close 不触发 | WS ping/pong 探活（裁决 22） |

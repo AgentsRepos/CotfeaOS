@@ -7,7 +7,7 @@ CotfeaOS 的**首个真实组件**，也是组件接入契约**双侧参考实�
 `@cotfea/server`，本工程只包含浏览器侧。
 
 > 安全须知：登录 CotfeaOS 即获得 **server 宿主机上的真实 shell**，运行身份为
-> 非 root 的 `cotfea` 服务账号。应用内管理员账号只用于登录鉴权，不映射为
+> 用 `systemctl --user` 启动 server 的那个非 root 用户。应用内管理员账号只用于登录鉴权，不映射为
 > Linux 系统账号；没有沙箱、没有 sudo 包装、没有账号映射。
 
 ## Manifest（`manifest.json`）
@@ -104,5 +104,5 @@ pnpm typecheck   # vue-tsc --noEmit
 ## 本期明确不做
 
 命令白 / 黑名单、命令审计日志、空闲超时回收、并发 PTY 上限、shell 切换 UI。
-shell 固定 `bash`（可在 server 的 `/etc/cotfea/config.json` 改，UI 不露出选择器）。
+shell 固定 `bash`（可在启动用户的 `~/.config/cotfea/config.json` 改，UI 不露出选择器）。
 窗口布局持久化（跨刷新保留位置 / 尺寸 / 层级）同属后续增强。

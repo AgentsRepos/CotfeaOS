@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -90,6 +90,7 @@ test('account store: atomic JSON, scrypt hash, restart-safe sessions', async () 
     assert.equal(db.isInitialized(), true);
 
     const accountsRaw = readFileSync(join(dataDir, 'accounts.json'), 'utf8');
+    assert.equal(statSync(join(dataDir, 'accounts.json')).mode & 0o777, 0o600);
     assert.ok(accountsRaw.includes('scrypt$'));
     assert.ok(!accountsRaw.includes(password), 'no plaintext password on disk');
     assert.equal(

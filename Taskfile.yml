@@ -85,26 +85,34 @@ tasks:
         set -eu
         for pkg in server client; do
           f="packaging/$pkg/debian/control"
-          grep -qxF 'Depends: nodejs (>= 18)' "$f" || { echo "$f Depends 不符"; exit 1; }
+          if grep -qE '^Depends:.*nodejs' "$f"; then
+            echo "$f 不得 Depends: nodejs"; exit 1
+          fi
           if grep -qE '^Depends:.*(cotfea-server|cotfea-client)' "$f"; then
             echo "$f 两包不得互相 Depends"; exit 1
           fi
-          grep -q 'systemctl daemon-reload' "packaging/$pkg/debian/postinst" || { echo "$pkg postinst 缺 daemon-reload"; exit 1; }
-          if grep -qE 'systemctl[[:space:]]+(enable|start)' "packaging/$pkg/debian/postinst"; then
-            echo "$pkg postinst 不得 enable / start"; exit 1
+          grep -q 'systemctl --user daemon-reload' "packaging/$pkg/debian/postinst" || { echo "$pkg postinst 缺 user daemon-reload"; exit 1; }
+          if grep -qE 'systemctl[[:space:]]+([^[:space:]]+[[:space:]]+)*(enable|start)|--now|enable-linger' "packaging/$pkg/debian/postinst"; then
+            echo "$pkg postinst 不得 enable / start / linger"; exit 1
           fi
           grep -qxF 'set -e' "packaging/$pkg/debian/postinst" || { echo "$pkg postinst 缺 set -e"; exit 1; }
-          for kv in 'Type=simple' 'User=cotfea' 'Restart=on-failure' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true'; do
+          for kv in 'Type=simple' 'Restart=on-failure' 'RestartPreventExitStatus=78' 'NoNewPrivileges=true' 'ProtectSystem=strict' 'PrivateTmp=true' 'WantedBy=default.target'; do
             grep -qxF "$kv" "packaging/$pkg/systemd/cotfea-$pkg.service" || { echo "$pkg unit 缺 $kv"; exit 1; }
           done
+          if grep -qE '^User=|^Group=' "packaging/$pkg/systemd/cotfea-$pkg.service"; then
+            echo "$pkg unit 不得设置 User= 或 Group="; exit 1
+          fi
         done
-        grep -qxF '/etc/cotfea/config.json' packaging/server/debian/conffiles
-        grep -qxF 'ReadWritePaths=/var/lib/cotfea' packaging/server/systemd/cotfea-server.service
-        grep -qxF 'Environment=COTFEA_CONFIG=/etc/cotfea/config.json' packaging/server/systemd/cotfea-server.service
-        for c in run start stop restart status daemon-reload env; do
-          grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
+        grep -qxF 'StateDirectory=cotfea' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'ConfigurationDirectory=cotfea' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'ReadWritePaths=%h' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'ExecStart=/usr/bin/cotfea-service run server' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'ExecStart=/usr/lib/cotfea-client/cotfea-service run client' packaging/client/systemd/cotfea-client.service
+        grep -q 'systemctl --user' packaging/cotfea-service.sh
+        for c in run start stop restart status enable disable daemon-reload env; do
+          grep -qE "^[[:space:]]+$c\)" packaging/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
         done
-        echo '静态校验通过：Depends / postinst / 加固项 / helper 七子命令 / conffile'
+        echo '静态校验通过：无 nodejs Depends / 用户服务 / helper 单服务命令 / 每用户路径'
 
   clean:
     desc: 清理构建产物（dist、各工程 dist、packaging staging、预编译 .node 暂存）

@@ -100,8 +100,8 @@ SPA fallback、路径穿越防护与 `:8080` 上的安全响应头（端口 / �
 
 - Bearer token 是**长期凭据**：无过期、无刷新，直至登出或删账号才失效。请按
   密码对待，并在反代层启用 TLS。
-- 登录 CotfeaOS 即获得 server 宿主机上的真实 shell，身份为非 root 的 `cotfea`
-  服务账号。详见 `apps/terminal/README.md`。
+- 登录 CotfeaOS 即获得 server 宿主机上的真实 shell，身份为用 `systemctl --user`
+  启动 server 的那个非 root 用户。详见 `apps/terminal/README.md`。
 
 ## 验证
 

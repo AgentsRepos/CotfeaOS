@@ -8,7 +8,7 @@ talks to a real shell over a WebSocket. The server-side PTY/WS endpoint lives in
 `@cotfea/server`; this project contains only the browser side.
 
 > Security: logging in to CotfeaOS grants a **real shell on the server host**,
-> running as the non-root `cotfea` service account. The application
+> running as the non-root user who started the server with `systemctl --user`. The application
 > administrator account is used only for login authorization; it is not mapped to
 > a Linux account. There is no sandbox, no sudo wrapper and no account mapping.
 
@@ -113,5 +113,5 @@ are needed and the CSP `script-src 'self'` stays satisfied.
 
 Command allow/deny lists, command audit logging, idle-timeout recycling,
 concurrent PTY limits, and a shell selector UI. The shell is fixed to `bash`
-(changeable through `/etc/cotfea/config.json` on the server, never in the UI).
+(changeable through the starting user's `~/.config/cotfea/config.json`, never in the UI).
 Window layout persistence across reloads is also a later enhancement.

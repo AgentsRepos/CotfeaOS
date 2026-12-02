@@ -119,7 +119,7 @@ origins) to tighten it to known servers in production.
   until logout or account deletion. Treat it like a password; use TLS at your
   reverse proxy.
 - Logging in to CotfeaOS grants a real shell on the server host, running as the
-  non-root `cotfea` service account. Read `apps/terminal/README.md`.
+  non-root user who started the server with `systemctl --user`. Read `apps/terminal/README.md`.
 
 ## Verification
 

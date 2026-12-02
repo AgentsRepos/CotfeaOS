@@ -8,7 +8,8 @@ The Vue3 client is a separate package (`cotfea-client`, port 8080) and calls
 this service cross-origin with `Authorization: Bearer <token>`.
 
 > **Security warning:** logging in grants real shell command execution on this
-> host. The shell runs as the service's non-root Linux user (`cotfea`), with no
+> host. The shell runs as the non-root Linux user who started this service with
+> `systemctl --user`, with no
 > sandbox, no account mapping and no sudo wrapper. Keep the service on
 > loopback, terminate TLS at your reverse proxy, and treat the token as a
 > long-lived credential.
@@ -17,7 +18,7 @@ this service cross-origin with `Authorization: Bearer <token>`.
 
 | Item | Choice |
 |---|---|
-| Runtime | Node.js **>= 18**, an **external** dependency (`Depends: nodejs (>= 18)`). Node is not vendored, no Node release is pinned, no executable path is hardcoded |
+| Runtime | Node.js **>= 18**, an **external** dependency of the user who runs `systemctl --user` (PATH, nvm, fnm, volta, asdf, nodenv, or n). Not a deb `Depends`, not vendored, no Node release is pinned, no executable path is hardcoded |
 | Framework | Hono on Node + TypeScript (`hono`, `@hono/node-server` 1.x, `@hono/node-ws`). Previous selection: Fastify 4. Adapter 2.x is not used because it requires Node ≥ 20 |
 | Build | esbuild bundles everything into a single `dist/server.mjs` |
 | Accounts | Pure-JS atomic JSON files (no SQLite / `node:sqlite` / `better-sqlite3`) |
@@ -32,7 +33,7 @@ npm install
 npm run typecheck     # tsc --noEmit
 npm run build         # node build.mjs -> dist/server.mjs (+ dist/index.mjs alias)
 npm test              # node --test test/store.test.mjs test/auth.test.mjs
-node dist/server.mjs  # foreground; systemd calls this via cotfea-service run
+node dist/server.mjs  # foreground; systemd calls this via cotfea-service run server
 ```
 
 `dist/index.mjs` is a byte-identical alias of `dist/server.mjs`, kept for
@@ -44,23 +45,26 @@ The development machine cannot spawn external processes, so builds/tests are
 
 ## Configuration
 
-`/etc/cotfea/config.json` (a deb conffile), overridable with `COTFEA_CONFIG`:
+`$XDG_CONFIG_HOME/cotfea/config.json` (default `~/.config/cotfea/config.json`),
+created on first start for the user who launched the service. Override the path
+with `COTFEA_CONFIG`. An example without a data directory is shipped at
+`/usr/lib/cotfea-server/config.example.json`:
 
 ```json
 {
   "host": "127.0.0.1",
   "port": 8081,
-  "dataDir": "/var/lib/cotfea",
   "terminal": { "shell": "bash" }
 }
 ```
 
-A missing file falls back to the values above. `terminal.shell` is fixed at
-`bash` by default and is configurable only in this file — the UI exposes no
-shell selector. `host` defaults to loopback; exposing the service to a network
-is the operator's reverse-proxy decision, never `0.0.0.0` by default.
+`terminal.shell` is fixed at `bash` by default and is configurable only in this
+file — the UI exposes no shell selector. `host` defaults to loopback; exposing
+the service to a network is the operator's reverse-proxy decision, never
+`0.0.0.0` by default. `dataDir` may be set in the file; otherwise the state
+directory below is used.
 
-## Data directory (`/var/lib/cotfea`)
+## Data directory (`$XDG_STATE_HOME/cotfea`, default `~/.local/state/cotfea`)
 
 | File | Content |
 |---|---|

@@ -24,7 +24,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 |---|---|
 | 目标系统 | Debian 12+ / Ubuntu 22.04+，amd64 / arm64 |
 | 交付物 | 两个独立 deb 安装包 + 独立 tar.gz + `SHA256SUMS` |
-| 服务形态 | systemd（两包各带 unit），`cotfea-service` helper |
+| 服务形态 | systemd **用户服务**（`systemctl --user`，两包各带 unit），`cotfea-service` helper |
 | release | GitHub Actions，参照 `AgentsRepos/mingle-cli`（tag 触发 + matrix 双架构 + publish 汇总校验和） |
 | 不涉及 | 大模型 / 智能体、Docker 化 |
 
@@ -58,14 +58,14 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 
 | 包 | 内容 | 端口 | unit |
 |---|---|---|---|
-| `cotfea-server.deb` | Node API（只出 `/api/*`，**不托管前端**）、systemd unit、数据目录 `/var/lib/cotfea`、`/etc/cotfea/config.json`、`cotfea-service` helper | **默认仅绑 `127.0.0.1:8081`**（绑定地址可配；对外由使用者自行反代，见 §11） | `cotfea-server.service` |
-| `cotfea-client.deb` | `/usr/share/cotfea-client` 静态产物 + **自带轻量静态服务** + 自带 systemd unit，不含业务逻辑 | :8080 | `cotfea-client.service` |
+| `cotfea-server.deb` | Node API（只出 `/api/*`，**不托管前端**）、systemd **用户** unit、`cotfea-service` helper。配置与数据在**启动该服务的用户**目录：`$XDG_CONFIG_HOME/cotfea/config.json`（默认 `~/.config/cotfea/config.json`）、`$XDG_STATE_HOME/cotfea`（默认 `~/.local/state/cotfea`） | **默认仅绑 `127.0.0.1:8081`**（绑定地址可配；对外由使用者自行反代，见 §11） | `/usr/lib/systemd/user/cotfea-server.service` |
+| `cotfea-client.deb` | `/usr/share/cotfea-client` 静态产物 + **自带轻量静态服务** + 自带 systemd **用户** unit，不含业务逻辑 | :8080 | `/usr/lib/systemd/user/cotfea-client.service` |
 
 - 前后端分离部署；浏览器从 client 页面**跨域**调用 server API。
-- 两包均以**非 root 专用系统账号 `cotfea`** 运行（变更 8 第 1 条已定稿）。
-- 两包 `postinst` 只做 `daemon-reload`，**不自动 enable / start**。
-- `cotfea-service` helper 子命令：`run` / `start` / `stop` / `restart` /
-  `status` / `daemon-reload` / `env`。`run` 由 systemd `ExecStart` 前台调用，不 fork。
+- 两包都是 **systemd 用户服务**。谁执行 `systemctl --user`，进程和终端里的 shell 就是谁，并且**不是 root**。不创建 `cotfea` 系统账号，unit 里没有 `User=`。安装者的身份不等于运行身份（变更 18 / 裁决 30）。
+- 两包 `postinst` 只对**已经在跑的用户 manager** 做 `systemctl --user daemon-reload`，**不自动 enable / start**，也**不**执行 `loginctl enable-linger`。退出登录后是否继续跑，由管理员自行 `loginctl enable-linger <用户>`。
+- **安装不依赖 Node.js**，deb **不** `Depends: nodejs`。Node.js >= 18 仍是外部环境、不打包、不锁 22；它由启动服务的那个用户提供（PATH、nvm、fnm、volta、asdf、nodenv、n）。sudo 安装时往往看不到这份 Node（变更 19 / 裁决 31）。
+- `cotfea-service` 是唯一的管理命令，同时管 server 和 client。除 `daemon-reload` 外，每条命令必须带且只带一个服务名：`cotfea-service start server`、`cotfea-service enable --now client`。省略服务名或一次写两个名字都会报错，不会默认操作两个。`enable` / `disable` 可以带 `--now`，仍然只动那一个。`run` 由 systemd `ExecStart` 前台调用，不 fork。
 
 ## 5. 每 server 独立登录与多 server 预留
 
@@ -80,7 +80,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
   而非明文，校验时比对指纹）+ **开箱即用的来源校验**（装完起服务后除首次在
   页面填 server 地址外 0 条手工改配置；**不得要求用户手工编辑 CORS 白名单文件**；
   机制 = 首次 `POST /setup/admin` 成功时把该请求 Origin 写入
-  `/var/lib/cotfea/origins.json` 并锁定为唯一白名单项，见 §11.3 与裁决 21）；
+  该用户状态目录下的 `origins.json`（默认 `~/.local/state/cotfea/origins.json`）并锁定为唯一白名单项，见 §11.3 与裁决 21）；
   token 不进 URL；CSP 缓解 XSS。
 - **未初始化期公开端点白名单**：`/api/_core/v1/setup/status`、
   `/api/_core/v1/setup/admin`、`/api/_core/v1/meta`（只读 / setup 相关，
@@ -133,7 +133,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 |---|---|
 | 能力 | 交互式真实 shell，返回该 shell 的真实输出与退出码 / 提示符 |
 | shell | **固定 bash + 配置文件可改**；本期 UI 不露出选择器 |
-| 运行身份 | **service 以哪个 Linux 系统用户执行，shell 就是哪个用户身份**；不做账号映射 / 切换 / sudo 包装 / 沙箱。应用内管理员账号与 Linux 系统账号解耦，只用于登录鉴权 |
+| 运行身份 | **谁用 `systemctl --user` 启动 server，shell 就是那个 Linux 用户，且不是 root**；不做账号映射 / 切换 / sudo 包装 / 沙箱。应用内管理员账号与 Linux 系统账号解耦，只用于登录鉴权 |
 | 技术路径 | `node-pty`（或同类）+ WebSocket；原生模块由 CI 按目标 Node 大版本 × amd64 / arm64 编译并随对应 deb 携带 `.node`（变更 9 / 方案 A 已定稿，见 §11.2） |
 | WS 鉴权 | 建连后**首帧认证消息**，不用一次性 ticket；token 不进 URL / query / 日志；**未登录者无法获得可用终端会话**——首帧认证失败即关闭 WS、不创建 PTY、无 shell 输出（裁决 20 修正了旧「非 101」措辞）；断网靠 WS ping/pong 探活判定断连并杀 PTY（裁决 22） |
 | 生命周期 | **关窗即杀**：窗口 close / WS 断连 / 页面刷新 / 网络中断 → 立即 kill PTY **进程组**（含其子进程），确保无孤儿；**不设空闲超时、不设延迟宽限、不做兜底回收线程**（变更 8 第 3 条） |
@@ -158,10 +158,10 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 
 | # | 项 | 默认值 / 结论 |
 |---|---|---|
-| 1 | systemd `User=` | **已确认（变更 8-1）**：非 root 专用系统账号 `cotfea`，不再保留「要 root 需明确」的开放口 |
+| 1 | systemd 运行身份 | **已确认（变更 18 / 裁决 30，取代原先的 `User=cotfea`）**：systemd 用户服务。谁执行 `systemctl --user`，进程和 shell 就是谁，且不是 root |
 | 2 | 本地存储 | **已确认（变更 9 / 方案 A）**：纯 JS 原子 JSON（`writeFile` + `rename` + `init.lock` O_EXCL），不用 SQLite / `node:sqlite`，见 §11 |
 | 3 | 密码哈希 | `scrypt`（Node 内置 `crypto`，零额外依赖） |
-| 4 | 后端框架 | **Hono on Node**（TS，`@hono/node-server` 1.x + `@hono/node-ws` / `ws`）；**上一选型 Fastify 4**。否决 NestJS（体积 / 启动）、Express（缺内建校验）。不用 `@hono/node-server` 2.x（要求 Node ≥ 20，与 `Depends: nodejs (>= 18)` 冲突） |
+| 4 | 后端框架 | **Hono on Node**（TS，`@hono/node-server` 1.x + `@hono/node-ws` / `ws`）；**上一选型 Fastify 4**。否决 NestJS（体积 / 启动）、Express（缺内建校验）。不用 `@hono/node-server` 2.x（要求 Node ≥ 20，与「运行时 Node >= 18、不锁 22」冲突） |
 | 5 | 窗口状态管理 | Pinia + 框架层自研 WindowManager；状态（含 `x/y`、`activeId`、z-index、`prevRect` / `prevState`）归框架层，组件只读 `ctx.window`、不得自管层级 / 焦点（变更 12） |
 | 6 | 打包 | `scripts/build.mjs` + `dpkg-deb --build`；否决 fpm / electron-builder |
 | 7 | 终端判定命令集 | `echo` / `whoami` / `pwd` / `date` 四条最小集 |
@@ -175,7 +175,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 | 15 | PTY 生命周期 | **已确认（变更 8-3）**：关窗即杀进程组，无超时阈值 / 兜底 |
 | 16 | server 监听与对外暴露 | **已确认（变更 8-6）**：默认 `127.0.0.1:8081`，使用者自行反代 |
 | 17 | CORS / 来源校验 | **已确认（变更 8-7 + 9）**：开箱即用，0 手工改配置；具体机制交架构侧实现期选型（见 §11.3） |
-| 18 | Node 运行时定位 | **已确认（变更 9 / 方案 A）**：Node 外部环境、`Depends: nodejs (>= 18)`、不 vendor、不锁 22；`.node` 由 CI 按目标版本编译，见 §11.2 |
+| 18 | Node 运行时定位 | **已确认（变更 9 / 方案 A，并由变更 19 / 裁决 31 修正安装依赖）**：Node 仍是外部环境、不 vendor、不锁 22；**deb 不再 `Depends: nodejs`**。安装不需要 Node。启动用户的环境里要有 Node >= 18。`.node` 由 CI 按目标版本编译，见 §11.2 与 §14 |
 
 ## 10. 环境限制（如实标注）
 
@@ -193,7 +193,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 
 | # | 用户原话 | 落地口径 |
 |---|---|---|
-| 1 | 非 root 就可以 | systemd `User=cotfea`（非 root 专用系统账号）**定稿**，关闭「要 root 需明确」的开放口 |
+| 1 | 非 root 就可以 | **变更 18 纠正**：不是专用系统账号 `cotfea`。谁用 `systemctl --user` 启动，进程和 shell 就是谁，并且不是 root。详见 §13 |
 | 2 | 先不增加复杂度，没有有效期，或者长期有效 | Bearer token **长期有效**：无过期时间、无刷新、无自动失效；仅登出（删会话）或删除账号时失效；server 持久化 token 到数据目录，**服务重启后仍有效**；不做 token 轮换 / 黑名单 |
 | 3 | 关窗就杀 | 关窗 / WS 断连 / 页面刷新 / 网络中断 → **立即终止 PTY 进程组**，`kill` 进程组而非仅 shell 进程以确保无孤儿；**不设空闲超时、不设延迟宽限、不做兜底回收线程** |
 | 4 | 目前不做这方面的考量 | 本期**不引入终端安全增强策略**：命令白 / 黑名单、命令审计日志、空闲超时回收、并发 PTY 上限**全部不做**。仅保留必要鉴权边界（未登录 WS 握手拒绝、首帧 token 认证、Origin 校验、token 不进 URL、关窗即杀）。AC-21 相应作废 |
@@ -226,13 +226,15 @@ Node 22）**，该默认已被质疑推翻。
 **定稿（变更 9，方案 A）**：本期账号库只有 1 个管理员（用户名 + scrypt 哈希 +
 salt）、只在初始化时写一次，SQLite 属过度设计 → 账号库退回**纯 JS 原子 JSON
 文件**（`writeFile` + `rename` 原子替换，配 `init.lock` O_EXCL 并发锁）→
-不挑 Node 版本 → **Node 作外部环境，deb `Depends: nodejs (>= 18)`、不 vendor
-Node、不锁 22、不用 `node:sqlite`**。唯一剩下的原生依赖 `node-pty` 由 CI 按
+不挑 Node 版本 → **Node 作外部环境，不 vendor Node、不锁 22、不用 `node:sqlite`**。
+**变更 19 / 裁决 31** 进一步去掉 deb 的 `Depends: nodejs`：安装不检查、不依赖
+系统 nodejs 包；Node >= 18 在 `systemctl --user` 启动时从该用户环境解析。
+唯一剩下的原生依赖 `node-pty` 由 CI 按
 目标 Node 大版本 × amd64/arm64 编译 `.node` 并随对应 deb 携带。
 
 | 方案 | 内容 | 处置 |
 |---|---|---|
-| **A（已采纳）** | Node 外部环境 + 纯 JS 原子 JSON 账号库 + `node-pty` 由 CI 按目标 Node 大版本编译；deb `Depends: nodejs (>= 18)`，**不打包 Node** | ✅ **定稿** |
+| **A（已采纳，安装依赖由裁决 31 收窄）** | Node 外部环境 + 纯 JS 原子 JSON 账号库 + `node-pty` 由 CI 按目标 Node 大版本编译；**不打包 Node**。deb **不再** `Depends: nodejs` | ✅ **定稿**（运行时仍要 Node >= 18，见 §14） |
 | B | Node 外部环境，但要求用户先按 NodeSource 装 Node 22，保留 `node:sqlite` | ❌ 作废：多一步手工装 Node，违背开箱即用 |
 | C | vendor Node 22 进包（旧默认），保留 `node:sqlite` | ❌ 作废：包体积 +30MB×2，与「外部环境」冲突 |
 
@@ -307,3 +309,34 @@ Vue3 适合大画幅可拖拽窗口；风险在拖拽期状态与渲染策略，
   Phase 3 `impl-client` worker prompt 必须包含上述四项能力。
 - 流水线：**本次仅同步文档，实现流水线仍按用户「稍微停一下」保持暂停**，
   不重启 Phase 3、不 spawn 新 worker。
+
+## 13. 变更 18：systemd 用户服务（2026-12-02）
+
+用户纠正「非 root 就可以」的落地方式。原先把它定成系统 unit 的 `User=cotfea`
+并创建专用系统账号。现改为 **systemd 用户服务**：
+
+| 项 | 口径 |
+|---|---|
+| unit 位置 | `/usr/lib/systemd/user/cotfea-server.service`、`cotfea-client.service` |
+| 运行身份 | 谁执行 `systemctl --user`，Node 进程和终端 shell 就是谁 |
+| 不是 root | unit 不写 `User=` / `Group=`；uid 0 直接退出 78，并且 `RestartPreventExitStatus=78`，避免重启打转 |
+| 不是安装者 | 用 sudo 装包的人不是运行身份。安装可以写系统目录，启动不需要 root |
+| 配置 | `$XDG_CONFIG_HOME/cotfea/config.json`，默认 `~/.config/cotfea/config.json`。缺省时首次启动写入，不含写死的数据目录 |
+| 数据 | `$XDG_STATE_HOME/cotfea`，默认 `~/.local/state/cotfea`（账号库、会话指纹、`origins.json`）。systemd 的 `StateDirectory=cotfea` / `ConfigurationDirectory=cotfea` 与此一致 |
+| helper | 一个 `cotfea-service` 管两个服务。`start`/`stop`/`restart`/`status`/`enable`/`disable`/`run`/`env` 必须带且只带 `server` 或 `client`。`daemon-reload` 不带服务名。只调用 `systemctl --user`，拒绝 root，不 enable-linger |
+| linger | 文档说明 `loginctl enable-linger <用户>`。安装脚本和 postinst **不**替用户开启 |
+| 监听 | 不变。server `127.0.0.1:8081`，client 默认 `0.0.0.0:8080` |
+| 同机端口 | `127.0.0.1:8081` 只能有一个监听者。另一位用户再起一份会失败，直到前一份停下。两人的账号库互不共享 |
+
+`ProtectSystem=strict` 仍在。server 的 `ReadWritePaths=%h` 让这个用户的家目录可写，这样终端才是这个人的 shell。自定义的 XDG 目录如果落在家目录外面，需要自己加 drop-in。
+
+## 14. 变更 19：安装不依赖 Node.js（2026-12-02）
+
+Node 仍是**运行时**外部依赖（>= 18），不打进 deb，不锁 22。它不再是安装前提：
+
+- `install.sh` 只用 shell。在线安装用 awk 读 GitHub Release JSON，不调用 `node`。
+- 安装前不检查 Node，缺 Node 也不失败。
+- 两个 deb **不再** `Depends: nodejs (>= 18)`。没有系统 nodejs 包时 `dpkg -i` 仍然成功。
+- 启动时由 `cotfea-service run <server|client>` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
+- root 的 PATH 不参与。`sudo systemctl --user` 会被拒绝。
+- Ubuntu 22.04 官方源 Node 12.22.9 不再挡住安装。那个用户若没有 Node >= 18，服务启动时会失败并说明原因。这是启动前提，不是安装步骤，也不算「改配置」。

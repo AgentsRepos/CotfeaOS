@@ -163,7 +163,7 @@ case "$1" in
     if [ "$2" = "nodejs" ]; then
       exit 1
     fi
-    printf '%s\n' "Package: $2" "Depends: nodejs (>= 18)"
+    printf '%s\n' "Package: $2" "Status: install ok installed"
     exit 0
     ;;
   -i)
@@ -229,13 +229,15 @@ build_fake_release() {
 make_server_tar() {
   dest=$1
   root=$(mktemp -d)
-  mkdir -p "$root/usr/lib/cotfea-server" "$root/usr/bin" "$root/etc/cotfea" \
-    "$root/lib/systemd/system" "$root/var/lib/cotfea"
+  mkdir -p "$root/usr/lib/cotfea-server" "$root/usr/bin" "$root/usr/lib/systemd/user"
   printf 'server\n' > "$root/usr/lib/cotfea-server/server.mjs"
   printf '#!/bin/sh\n' > "$root/usr/bin/cotfea-service"
   chmod 755 "$root/usr/bin/cotfea-service"
-  printf '{}\n' > "$root/etc/cotfea/config.json"
-  printf '[Service]\n' > "$root/lib/systemd/system/cotfea-server.service"
+  cp "$root/usr/bin/cotfea-service" "$root/usr/lib/cotfea-server/cotfea-service"
+  chmod 755 "$root/usr/lib/cotfea-server/cotfea-service"
+  printf '{}\n' > "$root/usr/lib/cotfea-server/config.example.json"
+  printf '# resolver\n' > "$root/usr/lib/cotfea-server/resolve-node.sh"
+  printf '[Service]\n' > "$root/usr/lib/systemd/user/cotfea-server.service"
   tar -czf "$dest" -C "$root" --owner=0 --group=0 .
   rm -rf "$root"
 }
@@ -244,10 +246,13 @@ make_client_tar() {
   dest=$1
   root=$(mktemp -d)
   mkdir -p "$root/usr/lib/cotfea-client" "$root/usr/share/cotfea-client" \
-    "$root/lib/systemd/system"
+    "$root/usr/bin" "$root/usr/lib/systemd/user"
   printf 'serve\n' > "$root/usr/lib/cotfea-client/serve.mjs"
   printf '<html></html>\n' > "$root/usr/share/cotfea-client/index.html"
-  printf '[Service]\n' > "$root/lib/systemd/system/cotfea-client.service"
+  printf '#!/bin/sh\n' > "$root/usr/lib/cotfea-client/cotfea-service"
+  chmod 755 "$root/usr/lib/cotfea-client/cotfea-service"
+  printf '# resolver\n' > "$root/usr/lib/cotfea-client/resolve-node.sh"
+  printf '[Service]\n' > "$root/usr/lib/systemd/user/cotfea-client.service"
   tar -czf "$dest" -C "$root" --owner=0 --group=0 .
   rm -rf "$root"
 }
@@ -272,6 +277,11 @@ if grep -F '{64}' "$INSTALL" >/dev/null 2>&1; then
 fi
 printf 'ok sha256 awk is mawk-safe\n'
 
+if grep -nE 'node -e|node -p|require_node|command -v node' "$INSTALL" >/dev/null 2>&1; then
+  fail "install.sh still invokes node"
+fi
+printf 'ok install.sh does not invoke node\n'
+
 grep -q -- '--owner=0' "$ROOT/scripts/build.mjs" || fail "build.mjs must store tarball owner 0"
 grep -q -- '--group=0' "$ROOT/scripts/build.mjs" || fail "build.mjs must store tarball group 0"
 printf 'ok tarball owner flags\n'
@@ -281,6 +291,7 @@ expect_ok "help" "$help_log" /bin/sh "$INSTALL" --help
 grep -F -q -- '--local' "$help_log" || fail "help missing --local" "$help_log"
 grep -F -q -- 'SHA256SUMS' "$help_log" || fail "help missing SHA256SUMS" "$help_log"
 grep -F -q -- 'not enabled' "$help_log" || fail "help missing systemd note" "$help_log"
+grep -F -q -- 'not required for this' "$help_log" || fail "help still requires Node.js to install" "$help_log"
 grep -F -q -- 'sh -s -- server' "$help_log" || fail "help missing server selector" "$help_log"
 grep -F -q -- 'sh -s -- client' "$help_log" || fail "help missing client selector" "$help_log"
 grep -F -q -- '0.0.0.0:8080' "$help_log" || fail "help missing client listen address" "$help_log"
@@ -370,9 +381,12 @@ if grep -F -q -- '-i ' "$WORKDIR/dpkg-good.log"; then
 fi
 
 : > "$WORKDIR/dpkg-nonode.log"
-expect_fail "node missing" "Node.js >= 18 is not installed" "$WORKDIR/nonode.txt" \
+expect_fail "install does not need node" "root is required" "$WORKDIR/nonode.txt" \
   env PATH="$stub:/usr/bin:/bin" DPKG_LOG="$WORKDIR/dpkg-nonode.log" HOST_ARCH="$HOST" \
   /bin/sh "$INSTALL" --local "$good" --arch "$HOST"
+if grep -F -q "Node.js >= 18 is not installed" "$WORKDIR/nonode.txt"; then
+  fail "missing node blocked installation" "$WORKDIR/nonode.txt"
+fi
 if grep -F -q -- '-i ' "$WORKDIR/dpkg-nonode.log"; then
   fail "missing node invoked dpkg -i" "$WORKDIR/nonode.txt"
 fi
@@ -382,10 +396,12 @@ mkdir -p "$nodebin"
 write_fake_node "$nodebin/node" 12 v12.22.9
 ln -s "$stub/dpkg" "$nodebin/dpkg"
 : > "$WORKDIR/dpkg-oldnode.log"
-expect_fail "node too old" "older than 18" "$WORKDIR/oldnode.txt" \
+expect_fail "old node does not block install" "root is required" "$WORKDIR/oldnode.txt" \
   env PATH="$nodebin:/usr/bin:/bin" DPKG_LOG="$WORKDIR/dpkg-oldnode.log" HOST_ARCH="$HOST" \
   /bin/sh "$INSTALL" --local "$good" --arch "$HOST"
-grep -F -q "12.22.9" "$WORKDIR/oldnode.txt" || fail "old node message missing Ubuntu hint" "$WORKDIR/oldnode.txt"
+if grep -F -q "older than 18" "$WORKDIR/oldnode.txt"; then
+  fail "old node on PATH blocked installation" "$WORKDIR/oldnode.txt"
+fi
 if grep -F -q -- '-i ' "$WORKDIR/dpkg-oldnode.log"; then
   fail "old node invoked dpkg -i" "$WORKDIR/oldnode.txt"
 fi
@@ -465,6 +481,21 @@ if [ "$online_calls" -ne 4 ]; then
   fail "expected 4 HTTPS fetches (API, sums, two debs), got $online_calls" "$WORKDIR/online.txt"
 fi
 assert_https_curl "$WORKDIR/curl-online.log"
+
+nonodebin=$WORKDIR/nonodebin
+mkdir -p "$nonodebin"
+path_without_dpkg "$nonodebin"
+rm -f "$nonodebin/node"
+ln -sfn "$curlbin/curl" "$nonodebin/curl"
+ln -sfn "$(command -v dpkg)" "$nonodebin/dpkg"
+: > "$WORKDIR/curl-nonode.log"
+expect_fail "online release JSON parses without node" "root is required" "$WORKDIR/online-nonode.txt" \
+  env PATH="$nonodebin" CURL_LOG="$WORKDIR/curl-nonode.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3"' sh "$online_work" "$INSTALL" "$HOST"
+grep -F -q "verified cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/online-nonode.txt" || fail "no-node online path did not verify the server deb" "$WORKDIR/online-nonode.txt"
+if grep -F -q "Node.js >= 18 is not installed" "$WORKDIR/online-nonode.txt"; then
+  fail "online install required node" "$WORKDIR/online-nonode.txt"
+fi
 
 # A cwd file that already matches the release checksum is not downloaded again.
 cp "$online_fix/cotfea-server_0.1.0_${HOST}.deb" "$online_work/"
@@ -605,24 +636,44 @@ cat > "$sysbin/apt-get" <<'EOF'
 printf '%s\n' "$*" >> "$APT_LOG"
 exit 99
 EOF
-chmod 755 "$sysbin/systemctl" "$sysbin/apt-get"
+cat > "$sysbin/loginctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$LOGINCTL_LOG"
+exit 99
+EOF
+chmod 755 "$sysbin/systemctl" "$sysbin/apt-get" "$sysbin/loginctl"
 : > "$WORKDIR/dpkg-sudo.log"
 : > "$WORKDIR/systemctl-sudo.log"
 : > "$WORKDIR/apt-sudo.log"
+: > "$WORKDIR/loginctl-sudo.log"
 expect_ok "stub dpkg install does not start systemd" "$WORKDIR/sudo.txt" \
   sudo -n env PATH="$sysbin:$ORIG_PATH" \
     DPKG_LOG="$WORKDIR/dpkg-sudo.log" \
     SYSTEMCTL_LOG="$WORKDIR/systemctl-sudo.log" \
     APT_LOG="$WORKDIR/apt-sudo.log" \
+    LOGINCTL_LOG="$WORKDIR/loginctl-sudo.log" \
     HOST_ARCH="$HOST" \
     /bin/sh "$INSTALL" --local "$good" --arch "$HOST"
 grep -F -q "installed both packages with dpkg" "$WORKDIR/sudo.txt" || fail "dpkg success text missing" "$WORKDIR/sudo.txt"
 grep -F -q "does not enable or start" "$WORKDIR/sudo.txt" || fail "sudo install missing stopped-units note" "$WORKDIR/sudo.txt"
+grep -F -q "cotfea-service enable --now server" "$WORKDIR/sudo.txt" || fail "install instructions missing enable server" "$WORKDIR/sudo.txt"
+grep -F -q "cotfea-service enable --now client" "$WORKDIR/sudo.txt" || fail "install instructions missing enable client" "$WORKDIR/sudo.txt"
+if grep -E -q 'enable --now server client|enable --now client server|cotfea-server.service cotfea-client.service' "$WORKDIR/sudo.txt"; then
+  fail "install instructions operate on both services in one command" "$WORKDIR/sudo.txt"
+fi
+grep -F -q "enable-linger" "$WORKDIR/sudo.txt" || fail "install instructions missing linger note" "$WORKDIR/sudo.txt"
+grep -F -q "does not enable linger" "$WORKDIR/sudo.txt" || fail "install instructions missing the no-linger promise" "$WORKDIR/sudo.txt"
+if grep -E -q '^[[:space:]]*sudo systemctl' "$WORKDIR/sudo.txt"; then
+  fail "install instructions still start a system unit with sudo" "$WORKDIR/sudo.txt"
+fi
 grep -F -q -- "-i " "$WORKDIR/dpkg-sudo.log" || fail "dpkg -i was not invoked" "$WORKDIR/sudo.txt"
 grep -F -q "cotfea-server_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo.log" || fail "server deb not passed to dpkg" "$WORKDIR/sudo.txt"
 grep -F -q "cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo.log" || fail "client deb not passed to dpkg" "$WORKDIR/sudo.txt"
 if [ -s "$WORKDIR/systemctl-sudo.log" ]; then
   fail "install invoked systemctl" "$WORKDIR/sudo.txt"
+fi
+if [ -s "$WORKDIR/loginctl-sudo.log" ]; then
+  fail "install invoked loginctl" "$WORKDIR/sudo.txt"
 fi
 if [ -s "$WORKDIR/apt-sudo.log" ]; then
   fail "successful dpkg still called apt-get" "$WORKDIR/sudo.txt"
@@ -721,9 +772,12 @@ expect_fail "selector does not skip the cross-arch refusal" "refusing to install
   /bin/sh "$INSTALL" --local "$good" --arch "$OTHER" server
 
 : > "$WORKDIR/dpkg-node-server.log"
-expect_fail "server selector still requires node" "Node.js >= 18 is not installed" "$WORKDIR/node-server.txt" \
+expect_fail "server selector does not require node" "root is required" "$WORKDIR/node-server.txt" \
   env PATH="$stub:/usr/bin:/bin" DPKG_LOG="$WORKDIR/dpkg-node-server.log" HOST_ARCH="$HOST" \
   /bin/sh "$INSTALL" --local "$good" --arch "$HOST" server
+if grep -F -q "Node.js >= 18 is not installed" "$WORKDIR/node-server.txt"; then
+  fail "server selector required node" "$WORKDIR/node-server.txt"
+fi
 if grep -F -q -- '-i ' "$WORKDIR/dpkg-node-server.log"; then
   fail "server selector with missing node invoked dpkg -i" "$WORKDIR/node-server.txt"
 fi
@@ -1034,8 +1088,9 @@ grep -F -q "127.0.0.1:8081" "$WORKDIR/sudo-client.txt" || fail "client install m
 if grep -F -q "enable --now cotfea-server cotfea-client" "$WORKDIR/sudo-client.txt"; then
   fail "client-only install told the user to start both units" "$WORKDIR/sudo-client.txt"
 fi
-if grep -F -q "cotfea-service status" "$WORKDIR/sudo-client.txt"; then
-  fail "client-only install offered the server helper" "$WORKDIR/sudo-client.txt"
+grep -F -q "cotfea-service enable --now client" "$WORKDIR/sudo-client.txt" || fail "client install missing its own enable command" "$WORKDIR/sudo-client.txt"
+if grep -E -q 'enable --now server|cotfea-service status server' "$WORKDIR/sudo-client.txt"; then
+  fail "client-only install told the user to operate the server" "$WORKDIR/sudo-client.txt"
 fi
 grep -F -q "cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo-client.log" || fail "client deb not passed to dpkg" "$WORKDIR/sudo-client.txt"
 if grep -F -q "cotfea-server_" "$WORKDIR/dpkg-sudo-client.log"; then

@@ -1,28 +1,55 @@
 #!/bin/sh
 # postrm for cotfea-server
 #
-# purge deliberately KEEPS the /var/lib/cotfea data directory (account DB,
-# sessions, token fingerprints, origins.json) and the "cotfea" system account
-# (requirements.md §9 #13 / AC-2), so a reinstall retains login state.
-# Only systemd leftovers and an empty /etc/cotfea are cleaned.
+# purge deliberately KEEPS each user's state and config
+# (default ~/.local/state/cotfea and ~/.config/cotfea). The package does not
+# walk home directories. There is no cotfea system account to remove.
 set -e
+
+reload_user_managers() {
+    [ -d /run/systemd/system ] || return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    command -v runuser >/dev/null 2>&1 || return 0
+    command -v getent >/dev/null 2>&1 || return 0
+    for dir in /run/user/*; do
+        [ -d "$dir" ] || continue
+        uid=${dir##*/}
+        case "$uid" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        [ -S "$dir/systemd/private" ] || continue
+        user=$(getent passwd "$uid" | awk -F: 'NR==1 { print $1; exit }')
+        [ -n "$user" ] || continue
+        runuser -u "$user" -- env XDG_RUNTIME_DIR="$dir" \
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+    done
+}
+
+# After this package's /usr/bin/cotfea-service is removed, a remaining
+# client install should keep the same CLI name.
+link_cli_if_client_remains() {
+    if [ -e /usr/bin/cotfea-service ]; then
+        return 0
+    fi
+    if [ -x /usr/lib/cotfea-client/cotfea-service ]; then
+        ln -sfn /usr/lib/cotfea-client/cotfea-service /usr/bin/cotfea-service
+    fi
+}
 
 case "$1" in
     purge)
-        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-            systemctl disable cotfea-server.service >/dev/null 2>&1 || true
-            systemctl daemon-reload || true
-        fi
-        # dpkg already removed the conffile on purge; rmdir only succeeds when
-        # the directory is empty, so user-created files are never deleted.
-        rmdir /etc/cotfea 2>/dev/null || true
-        echo "cotfea-server: /var/lib/cotfea (data) and the cotfea account were kept." >&2
-        echo "cotfea-server: remove them manually only when decommissioning this host." >&2
+        link_cli_if_client_remains
+        reload_user_managers
+        echo "cotfea-server: per-user state (default ~/.local/state/cotfea) was kept." >&2
+        echo "cotfea-server: per-user config (default ~/.config/cotfea) was kept." >&2
+        echo "cotfea-server: remove those directories manually only when decommissioning that account." >&2
         ;;
-    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
-        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-            systemctl daemon-reload || true
-        fi
+    remove)
+        link_cli_if_client_remains
+        reload_user_managers
+        ;;
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        reload_user_managers
         ;;
     *)
         echo "cotfea-server postrm: unknown argument '$1'" >&2

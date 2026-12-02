@@ -24,9 +24,13 @@ and administered entirely from a browser.
 > checks.
 >
 > **Change 8/9**: the seven pre-implementation decisions are recorded and the two
-> open items are settled — Node is an external dependency (`Depends: nodejs (>= 18)`,
-> not bundled, no Node 22 pin) with a plain-JSON account store; the out-of-the-box
-> CORS mechanism is left to the architect. See `docs/product/`.
+> open items are settled — Node is an external runtime dependency (not a package
+> `Depends`, not bundled, not pinned to 22) with a plain-JSON account store; the
+> out-of-the-box CORS mechanism is left to the architect. See `docs/product/`.
+>
+> **Changes 18 and 19**: the services are systemd user services. Whoever runs
+> `systemctl --user` owns the process and the terminal shell, and that account
+> is not root. Installing does not require Node.js.
 >
 > **Change 12**: the "minimal window system" is replaced by a **full desktop window
 > system** — dragging, z-order/focus, the three buttons and taskbar restore are all
@@ -34,11 +38,12 @@ and administered entirely from a browser.
 
 ## Install
 
-Linux amd64 and arm64. **Node.js 18 or newer must already be installed.**
-The packages depend on `nodejs (>= 18)` and do not bundle Node or pin Node 22.
-Debian 12's `nodejs` package (18.19.0) is enough. Ubuntu 22.04's package is
-12.22.9 and is not: install Node.js >= 18 from NodeSource, or use Ubuntu 24.04.
-Logging in gives a real shell on the server host as the non-root user `cotfea`.
+Linux amd64 and arm64. Installing does **not** require Node.js, and the packages do not depend on the
+`nodejs` package, bundle Node, or pin Node 22. Node.js 18 or newer is required
+only when the user who runs `systemctl --user` starts the service. That user's
+own environment is searched (PATH, nvm, fnm, volta, asdf, nodenv, or n). The
+root PATH used by `sudo` is not. Logging in gives a real shell on the server
+host as that same non-root user.
 
 The installer does **not** enable or start systemd. Finish first-time setup on
 this machine before any reverse proxy (decision 21). `cotfea-server` listens
@@ -58,9 +63,10 @@ downloads this machine's packages over HTTPS, and checks every file it
 installs against that release's `SHA256SUMS`. With no package name it
 installs both `cotfea-server` and `cotfea-client`. On Debian or Ubuntu it
 installs the `.deb` packages. Without `dpkg`, it unpacks the tarballs onto
-`/`. Those archives are the package directory trees (fixed paths, the
-`cotfea` user, and systemd), not a portable prefix, so there is no install
-under `~/.local`.
+`/`. Those archives are the package directory trees (fixed paths under `/usr`,
+including systemd user units), not a portable prefix, so there is no install
+under `~/.local`. Config and data are created later for the user who starts
+the service.
 
 The script does not create a tag or a GitHub Release. If no stable release
 has been published, the command fails and tells you to build locally.
@@ -159,14 +165,15 @@ Pass `--online` to ignore it and use GitHub instead. On a machine without
 | Storage | Plain-JSON account store (atomic `writeFile` + `rename`, `init.lock`) — no SQLite |
 | Terminal | `node-pty` + WebSocket |
 | Toolchain | pnpm 10 + corepack, esbuild, `dpkg-deb` |
-| Service | two systemd units, `cotfea-service` helper on the server |
+| Service | two systemd **user** units; one `cotfea-service` CLI, one service name per command |
 | License | MIT |
 
-> **Node.js is an external dependency (change 9, option A).** It is declared via
-> `Depends: nodejs (>= 18)` and is **not bundled into the `.deb` packages**; there
-> is no Node 22 pin. Debian 12 ships Node 18.19.0 and satisfies this, while
-> Ubuntu 22.04 ships Node 12.22.9 and needs NodeSource (or Ubuntu 24.04) first —
-> this is a runtime prerequisite, not a configuration step. `node-pty` binaries
+> **Node.js is an external runtime dependency (change 9, option A, narrowed by
+> change 19).**
+> It is **not** a `.deb` dependency and is **not bundled**; there is no Node 22
+> pin. The account that runs `systemctl --user` must have Node.js >= 18.
+> Ubuntu 22.04's distro package is 12.22.9, which is too old to *start* the
+> service, but it does not block installation. `node-pty` binaries
 > are built per target Node major × architecture in CI. The earlier
 > "Node 22 + built-in `node:sqlite`" idea is dropped: the account store is a
 > plain JSON file with atomic writes. See `docs/product/decisions.md` §2.1.
@@ -198,9 +205,12 @@ on its own. The root workspace is only an orchestration layer.
 ## Security note
 
 Opening the terminal grants command execution on the host running the server.
-The shell runs as the same Linux user that runs the `cotfea-server` service —
-there is no account mapping, switching, sudo wrapping or sandboxing. **Both
-services run as a dedicated non-root `cotfea` account** (confirmed decision).
+The shell runs as the same Linux user that starts `cotfea-server` with
+`systemctl --user` — there is no account mapping, switching, sudo wrapping or
+sandboxing. **That user is not root.** The services refuse to run as root.
+After logout they stop unless an administrator has run `loginctl enable-linger`
+for that user. The installer does not do this. Config defaults to
+`~/.config/cotfea/config.json` and data to `~/.local/state/cotfea`.
 The server listens on `127.0.0.1` by default, so a reverse proxy is the network
 boundary, and the Bearer token is the real authentication boundary. The token is
 long-lived with no expiry, so treat it as a long-term credential. See
@@ -219,8 +229,15 @@ node scripts/build.mjs --arch amd64      # and, on that machine, arm64
 sudo ./install.sh --local ./dist
 ```
 
-That install does not contact GitHub and does not enable the services. Start
-them yourself after the package is on disk, then open `http://127.0.0.1:8080`
+That install does not contact GitHub and does not enable the services. As the
+normal user who should own them, run one service at a time:
+
+```sh
+cotfea-service enable --now server
+cotfea-service enable --now client
+```
+
+Then open `http://127.0.0.1:8080`
 and finish setup before adding a reverse proxy. Publishing is a separate step:
 push a `v*` tag, or run the Release workflow. This repository does not publish
 from a pull request.
