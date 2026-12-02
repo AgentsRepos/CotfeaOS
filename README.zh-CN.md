@@ -135,7 +135,7 @@ sudo ./install.sh --local server
 | 存储 | 纯 JSON 账号库（原子 `writeFile` + `rename` + `init.lock`），不用 SQLite |
 | 终端 | `node-pty` + WebSocket |
 | 工具链 | pnpm 10 + corepack、esbuild、`dpkg-deb` |
-| 服务 | 两个 systemd 用户服务（`systemctl --user`），server 侧带 `cotfea-service` helper |
+| 服务 | 两个 systemd 用户服务；一个 `cotfea-service`，每条命令只带一个服务名 |
 | 许可 | MIT |
 
 > **Node.js 是运行时外部环境依赖（变更 9 / 方案 A，变更 19 收窄）**：**不**作为
@@ -192,8 +192,13 @@ node scripts/build.mjs --arch amd64      # 在对应机器上再构建 arm64
 sudo ./install.sh --local ./dist
 ```
 
-这次安装不访问 GitHub，也不启用服务。用应该拥有进程的普通用户执行
-`systemctl --user enable --now cotfea-server.service cotfea-client.service`，
+这次安装不访问 GitHub，也不启用服务。用应该拥有进程的普通用户每次只启动一个服务：
+
+```sh
+cotfea-service enable --now server
+cotfea-service enable --now client
+```
+
 然后打开 `http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
 推送 `v*` tag，或手动运行 Release workflow。pull request 不会发布 Release。
 

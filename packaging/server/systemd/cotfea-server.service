@@ -19,7 +19,7 @@ WorkingDirectory=%h
 StateDirectory=cotfea
 ConfigurationDirectory=cotfea
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/cotfea-service run
+ExecStart=/usr/bin/cotfea-service run server
 Restart=on-failure
 RestartSec=2
 # 78: cotfea-service refuses uid 0. Do not restart-loop on that refusal.

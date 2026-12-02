@@ -202,7 +202,7 @@ jobs:
           if tar -tf "$RUNNER_TEMP/server.ctrl.tar" | grep -qx './conffiles'; then
             echo 'server 不应再携带 conffiles'; exit 1
           fi
-          grep -q './usr/bin/cotfea-client' "$RUNNER_TEMP/client.list"
+          grep -q './usr/lib/cotfea-client/cotfea-service' "$RUNNER_TEMP/client.list"
           grep -q './usr/lib/cotfea-client/serve.mjs' "$RUNNER_TEMP/client.list"
           echo "本架构产物自校验通过（1 个 server deb 内含 3 个 ABI 变体）"
 
@@ -259,7 +259,7 @@ jobs:
           ## 安装顺序（重要）
 
           1. \`dpkg -i\` 两个 deb（postinst 只对已在运行的用户 manager 做 \`systemctl --user daemon-reload\`，**不 enable / start，也不 enable-linger**）
-          2. 用应该拥有进程和终端 shell 的普通用户（不是 root）执行 \`systemctl --user enable --now cotfea-server.service cotfea-client.service\`
+          2. 用应该拥有进程和终端 shell 的普通用户（不是 root）分别执行 \`cotfea-service enable --now server\` 和 \`cotfea-service enable --now client\`。一条命令只动一个服务。
           3. 若退出登录后仍要继续跑，由管理员执行一次 \`loginctl enable-linger <该用户>\`。安装程序不会代做
           4. **先在本机（127.0.0.1）完成首次 setup 建立管理员，再配置反向代理对外** —— server 默认仅回环，避免未初始化窗口期被外部 Origin 抢跑登记（裁决 21）
 

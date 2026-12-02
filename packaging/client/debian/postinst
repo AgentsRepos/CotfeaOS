@@ -24,8 +24,21 @@ reload_user_managers() {
     done
 }
 
+# The server package owns /usr/bin/cotfea-service. A client-only install
+# still needs that one CLI, so point the name at this package's copy when
+# the path is absent. Never enable or start.
+link_cli() {
+    if [ -e /usr/bin/cotfea-service ]; then
+        return 0
+    fi
+    if [ -x /usr/lib/cotfea-client/cotfea-service ]; then
+        ln -sfn /usr/lib/cotfea-client/cotfea-service /usr/bin/cotfea-service
+    fi
+}
+
 case "$1" in
     configure)
+        link_cli
         reload_user_managers
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)

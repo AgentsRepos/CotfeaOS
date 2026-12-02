@@ -111,10 +111,8 @@ fi
 grep -q 'Node.js >= 18' "$workdir/err" || fail "missing node message was unclear"
 printf 'ok nothing >= 18 is refused\n'
 
-# The helper and the client wrapper refuse root even when id is faked,
-# and systemctl --user is what start/stop call.
-helper=$ROOT/packaging/server/cotfea-service.sh
-client=$ROOT/packaging/client/cotfea-client.sh
+# One CLI, one service per command. Root is refused before systemctl.
+helper=$ROOT/packaging/cotfea-service.sh
 idbin=$workdir/idbin
 mkdir -p "$idbin"
 cat > "$idbin/id" <<'EOF'
@@ -135,7 +133,7 @@ chmod 755 "$idbin/systemctl"
 : > "$workdir/systemctl.log"
 set +e
 env PATH="$idbin:$PATH" SYSTEMCTL_LOG="$workdir/systemctl.log" \
-  "$helper" start >"$workdir/root-start.txt" 2>&1
+  "$helper" start server >"$workdir/root-start.txt" 2>&1
 rc=$?
 set -e
 [ "$rc" -eq 78 ] || fail "root helper start exited $rc"
@@ -153,18 +151,56 @@ fi
 exit 1
 EOF
 : > "$workdir/systemctl.log"
-env PATH="$idbin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
-  "$helper" start
-grep -F -q -- '--user start cotfea-server.service' "$workdir/systemctl.log" || fail "start did not use systemctl --user"
-printf 'ok helper start is systemctl --user\n'
+set +e
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+  "$helper" start >"$workdir/missing.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "start without a service name exited $rc"
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "start without a service name called systemctl"
+fi
+printf 'ok missing service name is refused\n'
 
 : > "$workdir/systemctl.log"
-env PATH="$idbin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+set +e
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+  "$helper" start server client >"$workdir/both.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "start of two services exited $rc"
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "start of two services called systemctl"
+fi
+printf 'ok one command cannot operate on both services\n'
+
+: > "$workdir/systemctl.log"
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+  "$helper" start server
+grep -F -qx -- '--user start cotfea-server.service' "$workdir/systemctl.log" || fail "start server did not use systemctl --user"
+printf 'ok helper start server is systemctl --user\n'
+
+: > "$workdir/systemctl.log"
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+  "$helper" enable --now client
+grep -F -qx -- '--user enable --now cotfea-client.service' "$workdir/systemctl.log" || fail "enable --now client was wrong"
+printf 'ok enable --now is one service\n'
+
+: > "$workdir/systemctl.log"
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
   "$helper" daemon-reload
-grep -F -q -- '--user daemon-reload' "$workdir/systemctl.log" || fail "daemon-reload did not use systemctl --user"
+grep -F -qx -- '--user daemon-reload' "$workdir/systemctl.log" || fail "daemon-reload did not use systemctl --user"
 printf 'ok helper daemon-reload is systemctl --user\n'
 
-out=$(env PATH="$idbin:$workdir/path" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" "$helper" env)
+set +e
+env PATH="$idbin:/usr/bin:/bin" SYSTEMCTL_LOG="$workdir/systemctl.log" HOME="$home" \
+  "$helper" daemon-reload server >"$workdir/reload-name.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "daemon-reload with a service name exited $rc"
+printf 'ok daemon-reload takes no service name\n'
+
+out=$(env PATH="$idbin:$workdir/path" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" "$helper" env server)
 printf '%s\n' "$out" | grep -q "export COTFEA_SYSTEMD='user'" || fail "env did not mark user systemd"
 printf '%s\n' "$out" | grep -q "$home/.config/cotfea/config.json" || fail "env config path is not XDG"
 printf '%s\n' "$out" | grep -q "$home/.local/state/cotfea" || fail "env data path is not XDG state"
@@ -180,11 +216,11 @@ fi
 exit 1
 EOF
 set +e
-env PATH="$idbin" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" \
-  "$client" >"$workdir/client-root.txt" 2>&1
+env PATH="$idbin:/usr/bin:/bin" HOME="$home" COTFEA_RESOLVE_NODE="$RESOLVER" \
+  "$helper" run client >"$workdir/client-root.txt" 2>&1
 rc=$?
 set -e
-[ "$rc" -eq 78 ] || fail "client wrapper as root exited $rc"
-printf 'ok client wrapper refuses root\n'
+[ "$rc" -eq 78 ] || fail "run client as root exited $rc"
+printf 'ok run client refuses root\n'
 
 printf 'resolve-node checks passed\n'

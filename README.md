@@ -165,7 +165,7 @@ Pass `--online` to ignore it and use GitHub instead. On a machine without
 | Storage | Plain-JSON account store (atomic `writeFile` + `rename`, `init.lock`) — no SQLite |
 | Terminal | `node-pty` + WebSocket |
 | Toolchain | pnpm 10 + corepack, esbuild, `dpkg-deb` |
-| Service | two systemd **user** units (`systemctl --user`), `cotfea-service` helper on the server |
+| Service | two systemd **user** units; one `cotfea-service` CLI, one service name per command |
 | License | MIT |
 
 > **Node.js is an external runtime dependency (change 9, option A, narrowed by
@@ -230,8 +230,14 @@ sudo ./install.sh --local ./dist
 ```
 
 That install does not contact GitHub and does not enable the services. As the
-normal user who should own them, run `systemctl --user enable --now
-cotfea-server.service cotfea-client.service`, then open `http://127.0.0.1:8080`
+normal user who should own them, run one service at a time:
+
+```sh
+cotfea-service enable --now server
+cotfea-service enable --now client
+```
+
+Then open `http://127.0.0.1:8080`
 and finish setup before adding a reverse proxy. Publishing is a separate step:
 push a `v*` tag, or run the Release workflow. This repository does not publish
 from a pull request.

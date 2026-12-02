@@ -233,6 +233,8 @@ make_server_tar() {
   printf 'server\n' > "$root/usr/lib/cotfea-server/server.mjs"
   printf '#!/bin/sh\n' > "$root/usr/bin/cotfea-service"
   chmod 755 "$root/usr/bin/cotfea-service"
+  cp "$root/usr/bin/cotfea-service" "$root/usr/lib/cotfea-server/cotfea-service"
+  chmod 755 "$root/usr/lib/cotfea-server/cotfea-service"
   printf '{}\n' > "$root/usr/lib/cotfea-server/config.example.json"
   printf '# resolver\n' > "$root/usr/lib/cotfea-server/resolve-node.sh"
   printf '[Service]\n' > "$root/usr/lib/systemd/user/cotfea-server.service"
@@ -247,8 +249,8 @@ make_client_tar() {
     "$root/usr/bin" "$root/usr/lib/systemd/user"
   printf 'serve\n' > "$root/usr/lib/cotfea-client/serve.mjs"
   printf '<html></html>\n' > "$root/usr/share/cotfea-client/index.html"
-  printf '#!/bin/sh\n' > "$root/usr/bin/cotfea-client"
-  chmod 755 "$root/usr/bin/cotfea-client"
+  printf '#!/bin/sh\n' > "$root/usr/lib/cotfea-client/cotfea-service"
+  chmod 755 "$root/usr/lib/cotfea-client/cotfea-service"
   printf '# resolver\n' > "$root/usr/lib/cotfea-client/resolve-node.sh"
   printf '[Service]\n' > "$root/usr/lib/systemd/user/cotfea-client.service"
   tar -czf "$dest" -C "$root" --owner=0 --group=0 .
@@ -654,7 +656,11 @@ expect_ok "stub dpkg install does not start systemd" "$WORKDIR/sudo.txt" \
     /bin/sh "$INSTALL" --local "$good" --arch "$HOST"
 grep -F -q "installed both packages with dpkg" "$WORKDIR/sudo.txt" || fail "dpkg success text missing" "$WORKDIR/sudo.txt"
 grep -F -q "does not enable or start" "$WORKDIR/sudo.txt" || fail "sudo install missing stopped-units note" "$WORKDIR/sudo.txt"
-grep -F -q "systemctl --user" "$WORKDIR/sudo.txt" || fail "install instructions missing systemctl --user" "$WORKDIR/sudo.txt"
+grep -F -q "cotfea-service enable --now server" "$WORKDIR/sudo.txt" || fail "install instructions missing enable server" "$WORKDIR/sudo.txt"
+grep -F -q "cotfea-service enable --now client" "$WORKDIR/sudo.txt" || fail "install instructions missing enable client" "$WORKDIR/sudo.txt"
+if grep -E -q 'enable --now server client|enable --now client server|cotfea-server.service cotfea-client.service' "$WORKDIR/sudo.txt"; then
+  fail "install instructions operate on both services in one command" "$WORKDIR/sudo.txt"
+fi
 grep -F -q "enable-linger" "$WORKDIR/sudo.txt" || fail "install instructions missing linger note" "$WORKDIR/sudo.txt"
 grep -F -q "does not enable linger" "$WORKDIR/sudo.txt" || fail "install instructions missing the no-linger promise" "$WORKDIR/sudo.txt"
 if grep -E -q '^[[:space:]]*sudo systemctl' "$WORKDIR/sudo.txt"; then
@@ -1082,8 +1088,9 @@ grep -F -q "127.0.0.1:8081" "$WORKDIR/sudo-client.txt" || fail "client install m
 if grep -F -q "enable --now cotfea-server cotfea-client" "$WORKDIR/sudo-client.txt"; then
   fail "client-only install told the user to start both units" "$WORKDIR/sudo-client.txt"
 fi
-if grep -F -q "cotfea-service status" "$WORKDIR/sudo-client.txt"; then
-  fail "client-only install offered the server helper" "$WORKDIR/sudo-client.txt"
+grep -F -q "cotfea-service enable --now client" "$WORKDIR/sudo-client.txt" || fail "client install missing its own enable command" "$WORKDIR/sudo-client.txt"
+if grep -E -q 'enable --now server|cotfea-service status server' "$WORKDIR/sudo-client.txt"; then
+  fail "client-only install told the user to operate the server" "$WORKDIR/sudo-client.txt"
 fi
 grep -F -q "cotfea-client_0.2.0_${HOST}.deb" "$WORKDIR/dpkg-sudo-client.log" || fail "client deb not passed to dpkg" "$WORKDIR/sudo-client.txt"
 if grep -F -q "cotfea-server_" "$WORKDIR/dpkg-sudo-client.log"; then

@@ -226,8 +226,12 @@ function assembleServer() {
 
   const helper = path.join(stage, 'usr', 'bin', 'cotfea-service');
   fs.mkdirSync(path.dirname(helper), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'packaging', 'server', 'cotfea-service.sh'), helper);
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'cotfea-service.sh'), helper);
   fs.chmodSync(helper, 0o755);
+  const helperLib = path.join(stage, 'usr', 'lib', 'cotfea-server', 'cotfea-service');
+  fs.mkdirSync(path.dirname(helperLib), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'cotfea-service.sh'), helperLib);
+  fs.chmodSync(helperLib, 0o755);
 
   const resolver = path.join(stage, 'usr', 'lib', 'cotfea-server', 'resolve-node.sh');
   fs.mkdirSync(path.dirname(resolver), { recursive: true });
@@ -300,10 +304,9 @@ function assembleClient() {
   fs.copyFileSync(path.join(ROOT, 'packaging', 'resolve-node.sh'), clientResolver);
   fs.chmodSync(clientResolver, 0o644);
 
-  const clientBin = path.join(stage, 'usr', 'bin', 'cotfea-client');
-  fs.mkdirSync(path.dirname(clientBin), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'packaging', 'client', 'cotfea-client.sh'), clientBin);
-  fs.chmodSync(clientBin, 0o755);
+  const clientCli = path.join(stage, 'usr', 'lib', 'cotfea-client', 'cotfea-service');
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'cotfea-service.sh'), clientCli);
+  fs.chmodSync(clientCli, 0o755);
 
   const unit = path.join(stage, 'usr', 'lib', 'systemd', 'user', 'cotfea-client.service');
   fs.mkdirSync(path.dirname(unit), { recursive: true });

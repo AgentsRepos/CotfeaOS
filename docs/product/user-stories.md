@@ -56,7 +56,7 @@
 | S9 | 登出后 token 失效、未登录被拦截 | Must |
 | S10 | `apps/terminal` 作 client + server 双侧组件接入契约参考实现 | Should |
 | S11 | 连接层 / 凭证 / API 契约按 `serverId` 键控、不写死单实例 | Should |
-| S12 | `cotfea-service` 与两 unit 可 status / start / stop / restart / daemon-reload / env | Should |
+| S12 | 一个 `cotfea-service` 按服务名分别 status / start / stop / restart / enable / disable / daemon-reload / env，一条命令不操作两个服务 | Should |
 | S13 | 点 4 个后续组件图标得「即将上线」 | Could |
 | S14 | 窗口布局持久化（跨刷新保留位置 / 层级）、多 server 切换 UI、命令管控 / 审计、空闲回收、并发上限、Docker、sudo / 沙箱、SSO | Won't（本期不做） |
 

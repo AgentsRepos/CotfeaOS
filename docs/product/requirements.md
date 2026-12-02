@@ -65,8 +65,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 - 两包都是 **systemd 用户服务**。谁执行 `systemctl --user`，进程和终端里的 shell 就是谁，并且**不是 root**。不创建 `cotfea` 系统账号，unit 里没有 `User=`。安装者的身份不等于运行身份（变更 18 / 裁决 30）。
 - 两包 `postinst` 只对**已经在跑的用户 manager** 做 `systemctl --user daemon-reload`，**不自动 enable / start**，也**不**执行 `loginctl enable-linger`。退出登录后是否继续跑，由管理员自行 `loginctl enable-linger <用户>`。
 - **安装不依赖 Node.js**，deb **不** `Depends: nodejs`。Node.js >= 18 仍是外部环境、不打包、不锁 22；它由启动服务的那个用户提供（PATH、nvm、fnm、volta、asdf、nodenv、n）。sudo 安装时往往看不到这份 Node（变更 19 / 裁决 31）。
-- `cotfea-service` helper 子命令：`run` / `start` / `stop` / `restart` /
-  `status` / `daemon-reload` / `env`。`run` 由 systemd `ExecStart` 前台调用，不 fork。
+- `cotfea-service` 是唯一的管理命令，同时管 server 和 client。除 `daemon-reload` 外，每条命令必须带且只带一个服务名：`cotfea-service start server`、`cotfea-service enable --now client`。省略服务名或一次写两个名字都会报错，不会默认操作两个。`enable` / `disable` 可以带 `--now`，仍然只动那一个。`run` 由 systemd `ExecStart` 前台调用，不 fork。
 
 ## 5. 每 server 独立登录与多 server 预留
 
@@ -324,7 +323,7 @@ Vue3 适合大画幅可拖拽窗口；风险在拖拽期状态与渲染策略，
 | 不是安装者 | 用 sudo 装包的人不是运行身份。安装可以写系统目录，启动不需要 root |
 | 配置 | `$XDG_CONFIG_HOME/cotfea/config.json`，默认 `~/.config/cotfea/config.json`。缺省时首次启动写入，不含写死的数据目录 |
 | 数据 | `$XDG_STATE_HOME/cotfea`，默认 `~/.local/state/cotfea`（账号库、会话指纹、`origins.json`）。systemd 的 `StateDirectory=cotfea` / `ConfigurationDirectory=cotfea` 与此一致 |
-| helper | `cotfea-service` 的 start/stop/restart/status/daemon-reload 只调用 `systemctl --user`，并且拒绝 root |
+| helper | 一个 `cotfea-service` 管两个服务。`start`/`stop`/`restart`/`status`/`enable`/`disable`/`run`/`env` 必须带且只带 `server` 或 `client`。`daemon-reload` 不带服务名。只调用 `systemctl --user`，拒绝 root，不 enable-linger |
 | linger | 文档说明 `loginctl enable-linger <用户>`。安装脚本和 postinst **不**替用户开启 |
 | 监听 | 不变。server `127.0.0.1:8081`，client 默认 `0.0.0.0:8080` |
 | 同机端口 | `127.0.0.1:8081` 只能有一个监听者。另一位用户再起一份会失败，直到前一份停下。两人的账号库互不共享 |
@@ -338,6 +337,6 @@ Node 仍是**运行时**外部依赖（>= 18），不打进 deb，不锁 22。�
 - `install.sh` 只用 shell。在线安装用 awk 读 GitHub Release JSON，不调用 `node`。
 - 安装前不检查 Node，缺 Node 也不失败。
 - 两个 deb **不再** `Depends: nodejs (>= 18)`。没有系统 nodejs 包时 `dpkg -i` 仍然成功。
-- 启动时由 `cotfea-service` / `cotfea-client` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
+- 启动时由 `cotfea-service run <server|client>` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
 - root 的 PATH 不参与。`sudo systemctl --user` 会被拒绝。
 - Ubuntu 22.04 官方源 Node 12.22.9 不再挡住安装。那个用户若没有 Node >= 18，服务启动时会失败并说明原因。这是启动前提，不是安装步骤，也不算「改配置」。

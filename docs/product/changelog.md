@@ -568,6 +568,16 @@
 - 裁决 31，收窄方案 A 的安装依赖，不改变「Node 是外部环境」本身。
 - 同步测试、CI 冒烟、Taskfile、README 与产品文档。本次不打 tag，不发布 GitHub Release。
 
+## 2026-12-02 · 变更 20：一个 cotfea-service 管两个服务
+
+- `cotfea-service` 同时管理 `server` 和 `client`，不再只有 server 的系统级操作，也不再另设一套 client 管理命令。
+- `start` / `stop` / `restart` / `status` / `enable` / `disable` / `run` / `env` 必须带且只带一个服务名，例如 `cotfea-service enable --now server`、`cotfea-service start client`。省略服务名或一次写两个名字都会报错，不会默认操作两个。
+- `enable` 和 `disable` 可以加 `--now`，仍然只动那一个服务。
+- `daemon-reload` 重载当前用户的 systemd manager，不带服务名。
+- 仍然拒绝 root，只走 `systemctl --user`，不执行 `loginctl enable-linger`。安装脚本不自动 enable / start，说明里也改成两条分开的命令。
+- client 包自带同一份脚本。只装 client 时，若 `/usr/bin/cotfea-service` 还不存在，postinst 把它链接到 client 包里的副本。server 包仍然拥有 `/usr/bin/cotfea-service`。
+- unit：server `ExecStart=/usr/bin/cotfea-service run server`；client `ExecStart=/usr/lib/cotfea-client/cotfea-service run client`。不再有 `/usr/bin/cotfea-client`。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。

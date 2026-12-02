@@ -262,8 +262,9 @@ print_next() {
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then
     cat <<'EOF'
   1) Start both user services when you are ready. Do not use sudo here:
-       systemctl --user daemon-reload
-       systemctl --user enable --now cotfea-server.service cotfea-client.service
+       cotfea-service daemon-reload
+       cotfea-service enable --now server
+       cotfea-service enable --now client
      The account that runs those commands owns the Node processes and the
      terminal shell. The services refuse to run as root.
      Config: ${XDG_CONFIG_HOME:-~/.config}/cotfea/config.json
@@ -286,10 +287,15 @@ print_next() {
   4) Only then configure a reverse proxy. Doing this earlier exposes the
      uninitialized server to another Origin (decision 21 / 裁决 21).
 
- Service helper (server package; run it as the same user, not with sudo):
-   cotfea-service status | start | stop | restart | daemon-reload | env
+ One CLI, one service per command (do not pass both names):
+   cotfea-service enable --now server
+   cotfea-service enable --now client
+   cotfea-service status server
+   cotfea-service stop client
+   cotfea-service disable server
+   cotfea-service daemon-reload
    Do not run "cotfea-service run" yourself; the user unit's ExecStart does that.
-   systemctl --user status cotfea-server.service cotfea-client.service
+   Do not prefix these with sudo. Omitting the service name is an error.
 
  Check:
    ss -ltnp | grep 8081
@@ -302,8 +308,8 @@ EOF
   elif [ "$want_server" -eq 1 ]; then
     cat <<'EOF'
   1) Start the server when you are ready. Do not use sudo here:
-       systemctl --user daemon-reload
-       systemctl --user enable --now cotfea-server.service
+       cotfea-service daemon-reload
+       cotfea-service enable --now server
      The account that runs those commands owns the process and the terminal
      shell. The service refuses to run as root.
      Config: ${XDG_CONFIG_HOME:-~/.config}/cotfea/config.json
@@ -324,10 +330,13 @@ EOF
   4) Only then configure a reverse proxy. Doing this earlier exposes the
      uninitialized server to another Origin.
 
- Service helper (this package; run it as the same user, not with sudo):
-   cotfea-service status | start | stop | restart | daemon-reload | env
+ One CLI, one service per command. This install did not start the client:
+   cotfea-service status server
+   cotfea-service stop server
+   cotfea-service disable server
+   cotfea-service daemon-reload
    Do not run "cotfea-service run" yourself; the user unit's ExecStart does that.
-   systemctl --user status cotfea-server.service
+   Do not prefix these with sudo.
 
  Check:
    ss -ltnp | grep 8081
@@ -337,8 +346,8 @@ EOF
   else
     cat <<'EOF'
   1) Start the client when you are ready. Do not use sudo here:
-       systemctl --user daemon-reload
-       systemctl --user enable --now cotfea-client.service
+       cotfea-service daemon-reload
+       cotfea-service enable --now client
      The account that runs those commands owns the process. The service
      refuses to run as root.
 
@@ -355,7 +364,7 @@ EOF
      Finish the server's first-time setup before any reverse proxy
      (decision 21 / 裁决 21).
 
-  4) systemctl --user status cotfea-client.service
+  4) cotfea-service status client
 EOF
   fi
   echo
@@ -813,13 +822,14 @@ prepare_tree() {
   if [ "$kind" = "server" ]; then
     [ -f "$stage/usr/lib/cotfea-server/server.mjs" ] || die "archive is missing usr/lib/cotfea-server/server.mjs"
     [ -f "$stage/usr/bin/cotfea-service" ] || die "archive is missing usr/bin/cotfea-service"
+    [ -f "$stage/usr/lib/cotfea-server/cotfea-service" ] || die "archive is missing usr/lib/cotfea-server/cotfea-service"
     [ -f "$stage/usr/lib/cotfea-server/resolve-node.sh" ] || die "archive is missing resolve-node.sh"
     [ -f "$stage/usr/lib/cotfea-server/config.example.json" ] || die "archive is missing config.example.json"
     [ -f "$stage/usr/lib/systemd/user/cotfea-server.service" ] || die "archive is missing cotfea-server.service"
   else
     [ -f "$stage/usr/lib/cotfea-client/serve.mjs" ] || die "archive is missing usr/lib/cotfea-client/serve.mjs"
     [ -d "$stage/usr/share/cotfea-client" ] || die "archive is missing usr/share/cotfea-client"
-    [ -f "$stage/usr/bin/cotfea-client" ] || die "archive is missing usr/bin/cotfea-client"
+    [ -f "$stage/usr/lib/cotfea-client/cotfea-service" ] || die "archive is missing usr/lib/cotfea-client/cotfea-service"
     [ -f "$stage/usr/lib/cotfea-client/resolve-node.sh" ] || die "archive is missing resolve-node.sh"
     [ -f "$stage/usr/lib/systemd/user/cotfea-client.service" ] || die "archive is missing cotfea-client.service"
   fi
@@ -873,11 +883,21 @@ apply_trees() {
   if [ "$want_server" -eq 1 ]; then
     copy_tree "$server_stage" /
   fi
-  if [ "$want_server" -eq 1 ] && [ ! -x /usr/bin/cotfea-service ]; then
-    chmod 755 /usr/bin/cotfea-service
+  if [ "$want_server" -eq 1 ]; then
+    if [ ! -x /usr/bin/cotfea-service ]; then
+      chmod 755 /usr/bin/cotfea-service
+    fi
+    if [ -f /usr/lib/cotfea-server/cotfea-service ] && [ ! -x /usr/lib/cotfea-server/cotfea-service ]; then
+      chmod 755 /usr/lib/cotfea-server/cotfea-service
+    fi
   fi
-  if [ "$want_client" -eq 1 ] && [ ! -x /usr/bin/cotfea-client ]; then
-    chmod 755 /usr/bin/cotfea-client
+  if [ "$want_client" -eq 1 ] && [ -f /usr/lib/cotfea-client/cotfea-service ]; then
+    if [ ! -x /usr/lib/cotfea-client/cotfea-service ]; then
+      chmod 755 /usr/lib/cotfea-client/cotfea-service
+    fi
+    if [ ! -e /usr/bin/cotfea-service ]; then
+      ln -sfn /usr/lib/cotfea-client/cotfea-service /usr/bin/cotfea-service
+    fi
   fi
   reload_user_managers
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 1 ]; then

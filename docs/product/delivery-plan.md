@@ -39,7 +39,7 @@
 | 包 | 监听 | 落地目录 | unit |
 |---|---|---|---|
 | `cotfea-server` | `127.0.0.1:8081`（仅回环，对外由使用者自行反代） | `/usr/bin/cotfea-service`、`/usr/lib/cotfea-server/{server.mjs, resolve-node.sh, pty/<abi>-linux-<arch>/pty.node}`。配置与数据在启动用户的 XDG 目录（默认 `~/.config/cotfea`、`~/.local/state/cotfea`） | `/usr/lib/systemd/user/cotfea-server.service` |
-| `cotfea-client` | `:8080` | `/usr/share/cotfea-client`（SPA + 组件静态）、`/usr/bin/cotfea-client`、`/usr/lib/cotfea-client/serve.mjs` | `/usr/lib/systemd/user/cotfea-client.service` |
+| `cotfea-client` | `:8080` | `/usr/share/cotfea-client`（SPA + 组件静态）、`/usr/lib/cotfea-client/serve.mjs`、`/usr/lib/cotfea-client/cotfea-service` | `/usr/lib/systemd/user/cotfea-client.service` |
 
 浏览器取 client 静态（含 CSP）→ 首次填 server 地址 → 跨域 `Authorization: Bearer <token>`
 → server 统一鉴权 → 纯 JSON 账号库；终端 WS → `node-pty` → bash（身份 = 执行 `systemctl --user` 的用户，且不是 root）。
@@ -155,12 +155,11 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
     6 份、经 `apps/server/build.mjs` 的 ABI 惰性加载 shim 使用，workspace 安装期
     无需编译，误放行反而会在缺编译工具链的 job 触发 node-gyp 失败。
   目录树 → `dpkg-deb --build` 出 2 个 `.deb` → 各出 `tar.gz` → `sha256sum` 生成 `SHA256SUMS`。
-- **`cotfea-service` 七子命令**：`run`（前台 `exec` 解析到的 Node、不 fork，由 `ExecStart` 调用）/
-  `start|stop|restart|status`（转 `systemctl --user`）/ `daemon-reload` / `env`。拒绝 root。
+- **`cotfea-service` 一个命令管两个服务**：`start|stop|restart|status|enable|disable|run|env` 必须带且只带 `server` 或 `client`；`enable`/`disable` 可加 `--now`，仍只动那一个；`daemon-reload` 不带服务名。全部走 `systemctl --user`，拒绝 root，不 enable-linger。`run` 由 `ExecStart` 前台调用。
 - **unit 要点**：用户服务，`Type=simple`、无 `User=`、`Restart=on-failure`、
   `RestartPreventExitStatus=78`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`、
   `WantedBy=default.target`；server 加 `StateDirectory=cotfea`、`ConfigurationDirectory=cotfea`、
-  `ReadWritePaths=%h`；client `ExecStart=/usr/bin/cotfea-client`（包装脚本再找该用户的 Node）。
+  `ReadWritePaths=%h`；server `ExecStart=/usr/bin/cotfea-service run server`；client `ExecStart=/usr/lib/cotfea-client/cotfea-service run client`。
   `postinst` 两包**只对已运行的用户 manager 做 `systemctl --user daemon-reload`，不 enable / start，不 enable-linger**。
 - **workflow**：`ci.yml`（lint / typecheck / build + 原生模块编译冒烟 + deb 构建与
   `dpkg-deb -c` 校验）为实际验证入口；`release.yml`：`on push tags v*` +
@@ -232,7 +231,7 @@ CotfeaOS/
 ② `node scripts/build.mjs --arch amd64`（另 arm64）→ 2 deb + tar.gz + SHA256SUMS，
 `sha256sum -c`；③ 干净 Debian 12 `dpkg -i` 两包，`dpkg-deb -c` 核对布局、
 `dpkg -s` 核对**没有** `Depends: nodejs`，确认两用户 unit 未 enable；④ **仅在页面填 server 地址**，
-确认无需编辑任何 CORS 文件即能 setup；⑤ 普通用户 `systemctl --user enable --now` 两服务
+确认无需编辑任何 CORS 文件即能 setup；⑤ 普通用户分别执行 `cotfea-service enable --now server` 与 `cotfea-service enable --now client`
 （不要 sudo；需要常驻时另行 `loginctl enable-linger`），
 `journalctl --user -u ... -f` 无错，`ss -ltnp` 确认 8081 仅 `127.0.0.1`；
 ⑥ 首访 `/setup` 建管理员 → 登录 → 桌面，开 ≥2 窗并逐项测拖拽移动、点击置顶 /

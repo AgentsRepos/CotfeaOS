@@ -118,14 +118,17 @@ jobs:
           grep -qxF 'StateDirectory=cotfea' packaging/server/systemd/cotfea-server.service
           grep -qxF 'ConfigurationDirectory=cotfea' packaging/server/systemd/cotfea-server.service
           grep -qxF 'ReadWritePaths=%h' packaging/server/systemd/cotfea-server.service
-          grep -qxF 'ExecStart=/usr/bin/cotfea-service run' packaging/server/systemd/cotfea-server.service
-          grep -qxF 'ExecStart=/usr/bin/cotfea-client' packaging/client/systemd/cotfea-client.service
-          grep -q 'systemctl --user' packaging/server/cotfea-service.sh
+          grep -qxF 'ExecStart=/usr/bin/cotfea-service run server' packaging/server/systemd/cotfea-server.service
+          grep -qxF 'ExecStart=/usr/lib/cotfea-client/cotfea-service run client' packaging/client/systemd/cotfea-client.service
+          grep -q 'systemctl --user' packaging/cotfea-service.sh
+          if grep -q 'cotfea-server.service cotfea-client.service' packaging/cotfea-service.sh; then
+            echo 'cotfea-service 不得在一条命令里操作两个 unit'; exit 1
+          fi
           grep -q 'cotfea_resolve_node' packaging/resolve-node.sh
 
-          # helper 七子命令
-          for c in run start stop restart status daemon-reload env; do
-            grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
+          # helper 子命令（每条只操作一个服务，daemon-reload 除外）
+          for c in run start stop restart status enable disable daemon-reload env; do
+            grep -qE "^[[:space:]]+$c\)" packaging/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
           done
 
           # 示例配置：server 仅回环，不写死共享数据目录
@@ -340,7 +343,7 @@ jobs:
             grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list" \
               || { echo "server 缺 ABI $abi 变体"; exit 1; }
           done
-          for p in ./usr/bin/cotfea-client ./usr/lib/cotfea-client/serve.mjs \
+          for p in ./usr/lib/cotfea-client/cotfea-service ./usr/lib/cotfea-client/serve.mjs \
                    ./usr/lib/cotfea-client/resolve-node.sh ./usr/share/cotfea-client/ \
                    ./usr/lib/systemd/user/cotfea-client.service; do
             grep -q "$p" "$RUNNER_TEMP/client.list" || { echo "client 缺 $p"; exit 1; }
@@ -402,9 +405,9 @@ jobs:
             test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
           done
           set +e
-          /usr/bin/cotfea-service run >/tmp/root-server.txt 2>&1
+          /usr/bin/cotfea-service run server >/tmp/root-server.txt 2>&1
           root_rc=$?
-          /usr/bin/cotfea-client >/tmp/root-client.txt 2>&1
+          /usr/lib/cotfea-client/cotfea-service run client >/tmp/root-client.txt 2>&1
           client_rc=$?
           set -e
           [ "$root_rc" -eq 78 ] || { echo "root 启动 server 应退出 78，实际 $root_rc"; cat /tmp/root-server.txt; exit 1; }
@@ -425,9 +428,9 @@ jobs:
             /home/tester/.nvm/*) ;;
             *) echo "解析到的 Node 不是该用户的 nvm: $resolved"; exit 1 ;;
           esac
-          runuser -u tester -- /usr/bin/cotfea-service run >/tmp/cotfea-server.log 2>&1 &
+          runuser -u tester -- /usr/bin/cotfea-service run server >/tmp/cotfea-server.log 2>&1 &
           SERVER_PID=$!
-          runuser -u tester -- /usr/bin/cotfea-client >/tmp/cotfea-client.log 2>&1 &
+          runuser -u tester -- /usr/lib/cotfea-client/cotfea-service run client >/tmp/cotfea-client.log 2>&1 &
           CLIENT_PID=$!
           trap 'kill "$SERVER_PID" "$CLIENT_PID" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8081/api/_core/v1/meta >/dev/null 2>&1 && break; sleep 0.5; done

@@ -22,11 +22,25 @@ reload_user_managers() {
     done
 }
 
+drop_client_cli_link() {
+    if [ -L /usr/bin/cotfea-service ]; then
+        target=$(readlink /usr/bin/cotfea-service || true)
+        if [ "$target" = /usr/lib/cotfea-client/cotfea-service ]; then
+            rm -f /usr/bin/cotfea-service
+        fi
+    fi
+}
+
 case "$1" in
     purge)
+        drop_client_cli_link
         reload_user_managers
         ;;
-    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    remove)
+        drop_client_cli_link
+        reload_user_managers
+        ;;
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
         reload_user_managers
         ;;
     *)

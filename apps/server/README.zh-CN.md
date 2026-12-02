@@ -31,7 +31,7 @@ npm install
 npm run typecheck     # tsc --noEmit
 npm run build         # node build.mjs -> dist/server.mjs（另出 dist/index.mjs 别名）
 npm test              # node --test test/store.test.mjs test/auth.test.mjs
-node dist/server.mjs  # 前台运行；systemd 经 cotfea-service run 调用
+node dist/server.mjs  # 前台运行；systemd 经 cotfea-service run server 调用
 ```
 
 `dist/index.mjs` 是 `dist/server.mjs` 的字节级相同副本，仅为兼容把该 bundle

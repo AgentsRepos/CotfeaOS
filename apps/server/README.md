@@ -33,7 +33,7 @@ npm install
 npm run typecheck     # tsc --noEmit
 npm run build         # node build.mjs -> dist/server.mjs (+ dist/index.mjs alias)
 npm test              # node --test test/store.test.mjs test/auth.test.mjs
-node dist/server.mjs  # foreground; systemd calls this via cotfea-service run
+node dist/server.mjs  # foreground; systemd calls this via cotfea-service run server
 ```
 
 `dist/index.mjs` is a byte-identical alias of `dist/server.mjs`, kept for

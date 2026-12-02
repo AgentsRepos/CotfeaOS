@@ -25,14 +25,30 @@ reload_user_managers() {
     done
 }
 
+# After this package's /usr/bin/cotfea-service is removed, a remaining
+# client install should keep the same CLI name.
+link_cli_if_client_remains() {
+    if [ -e /usr/bin/cotfea-service ]; then
+        return 0
+    fi
+    if [ -x /usr/lib/cotfea-client/cotfea-service ]; then
+        ln -sfn /usr/lib/cotfea-client/cotfea-service /usr/bin/cotfea-service
+    fi
+}
+
 case "$1" in
     purge)
+        link_cli_if_client_remains
         reload_user_managers
         echo "cotfea-server: per-user state (default ~/.local/state/cotfea) was kept." >&2
         echo "cotfea-server: per-user config (default ~/.config/cotfea) was kept." >&2
         echo "cotfea-server: remove those directories manually only when decommissioning that account." >&2
         ;;
-    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    remove)
+        link_cli_if_client_remains
+        reload_user_managers
+        ;;
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
         reload_user_managers
         ;;
     *)

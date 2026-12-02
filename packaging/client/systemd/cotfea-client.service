@@ -9,10 +9,9 @@ Description=CotfeaOS client (static Web Desktop served on :8080)
 [Service]
 Type=simple
 WorkingDirectory=/usr/share/cotfea-client
-# ExecStart 的第一个 token 必须是绝对路径。这里指向包装脚本，而不是
-# /usr/bin/env node：用户服务的 PATH 不含 nvm/fnm，也不能用 root 的 PATH。
-# cotfea-client 在启动该服务的用户家里查找 Node >= 18。
-ExecStart=/usr/bin/cotfea-client
+# ExecStart 的第一个 token 必须是绝对路径。client 包自带同一份 cotfea-service，
+# 这样只装 client 时也能前台启动。它在该用户环境里查找 Node >= 18。
+ExecStart=/usr/lib/cotfea-client/cotfea-service run client
 Restart=on-failure
 RestartSec=2
 # 78: serve.mjs refuses uid 0. Do not restart-loop on that refusal.

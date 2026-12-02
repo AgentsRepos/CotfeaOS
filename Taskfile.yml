@@ -106,12 +106,13 @@ tasks:
         grep -qxF 'StateDirectory=cotfea' packaging/server/systemd/cotfea-server.service
         grep -qxF 'ConfigurationDirectory=cotfea' packaging/server/systemd/cotfea-server.service
         grep -qxF 'ReadWritePaths=%h' packaging/server/systemd/cotfea-server.service
-        grep -qxF 'ExecStart=/usr/bin/cotfea-client' packaging/client/systemd/cotfea-client.service
-        grep -q 'systemctl --user' packaging/server/cotfea-service.sh
-        for c in run start stop restart status daemon-reload env; do
-          grep -qE "^[[:space:]]+$c\)" packaging/server/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
+        grep -qxF 'ExecStart=/usr/bin/cotfea-service run server' packaging/server/systemd/cotfea-server.service
+        grep -qxF 'ExecStart=/usr/lib/cotfea-client/cotfea-service run client' packaging/client/systemd/cotfea-client.service
+        grep -q 'systemctl --user' packaging/cotfea-service.sh
+        for c in run start stop restart status enable disable daemon-reload env; do
+          grep -qE "^[[:space:]]+$c\)" packaging/cotfea-service.sh || { echo "helper 缺子命令 $c"; exit 1; }
         done
-        echo '静态校验通过：无 nodejs Depends / 用户服务 / helper 七子命令 / 每用户路径'
+        echo '静态校验通过：无 nodejs Depends / 用户服务 / helper 单服务命令 / 每用户路径'
 
   clean:
     desc: 清理构建产物（dist、各工程 dist、packaging staging、预编译 .node 暂存）
