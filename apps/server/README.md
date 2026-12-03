@@ -18,7 +18,7 @@ this service cross-origin with `Authorization: Bearer <token>`.
 
 | Item | Choice |
 |---|---|
-| Runtime | Node.js **>= 18**, an **external** dependency of the user who runs `systemctl --user` (PATH, nvm, fnm, volta, asdf, nodenv, or n). Not a deb `Depends`, not vendored, no Node release is pinned, no executable path is hardcoded |
+| Runtime | Node.js **>= 18**, an **external** dependency of the user who runs `systemctl --user` (PATH, nvm, fnm, volta, asdf, nodenv, n, or mise). Not a deb `Depends`, not vendored, no Node release is pinned, no executable path is hardcoded |
 | Framework | Hono on Node + TypeScript (`hono`, `@hono/node-server` 1.x, `@hono/node-ws`). Previous selection: Fastify 4. Adapter 2.x is not used because it requires Node ≥ 20 |
 | Build | esbuild bundles everything into a single `dist/server.mjs` |
 | Accounts | Pure-JS atomic JSON files (no SQLite / `node:sqlite` / `better-sqlite3`) |

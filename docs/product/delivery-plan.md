@@ -132,7 +132,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
 
 ### 3.7 Node 外部环境方案 A（裁决 23）
 
-- 两包**不** `Depends: nodejs`，**不 vendor Node、不锁 22**；安装不需要 Node。启动脚本在该用户环境里解析 Node >= 18（含 nvm/fnm 等），不硬编码 Node 路径，也不用 root 的 PATH。
+- 两包**不** `Depends: nodejs`，**不 vendor Node、不锁 22**；安装不需要 Node。启动脚本在该用户环境里解析 Node >= 18（含 nvm、fnm、mise 等），不硬编码 Node 路径，也不用 root 的 PATH。mise 用数据目录里的真实二进制（默认 `~/.local/share/mise/installs/node`），不用 shim。
 - **node-pty 不基于 N-API**（架构侧核实：仍用 NAN、官方要求本地编译、社区以
   `node-gyp rebuild` 解决二进制不兼容）⇒ 不可假定跨 Node 大版本 ABI 稳定。
 - **编译矩阵**：`Node 18/20/22 × amd64/arm64` = 6 份 `.node`，按 `node-gyp-build` 约定

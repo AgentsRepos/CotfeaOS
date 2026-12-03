@@ -249,7 +249,7 @@ jobs:
           版本是 0.2.0，因为安装和运行方式相对 0.1.0 不能原样沿用。仓库此前没有 \`v*\` 标签，也没有 GitHub Release。若本机曾按 0.1.0 自行安装，不要指望覆盖安装能接上旧服务或旧数据：
 
           - systemd 从系统服务（\`User=cotfea\`）改为用户服务。谁执行 \`systemctl --user\`，进程和终端 shell 就是谁，且不是 root。不再创建 \`cotfea\` 系统账号。unit 在 \`/usr/lib/systemd/user/\`。
-          - 安装不再依赖 Node.js。deb 不再 \`Depends: nodejs\`。Node.js >= 18 仍是运行时外部依赖，不打进 deb，不锁 22，由之后执行 \`systemctl --user\` 的那个用户自己的环境提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。
+          - 安装不再依赖 Node.js。deb 不再 \`Depends: nodejs\`。Node.js >= 18 仍是运行时外部依赖，不打进 deb，不锁 22，由之后执行 \`systemctl --user\` 的那个用户自己的环境提供（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。
           - 配置和数据不再使用 \`/etc/cotfea/config.json\` 与 \`/var/lib/cotfea\`。默认是该用户的 \`~/.config/cotfea/config.json\` 与 \`~/.local/state/cotfea\`（尊重 \`XDG_CONFIG_HOME\` / \`XDG_STATE_HOME\`）。本版本不会自动搬走旧目录里的账号库。
           - 管理命令一次只能动一个服务，例如 \`cotfea-service enable --now server\` 与 \`cotfea-service enable --now client\`。安装脚本和 postinst 仍不自动 enable / start，也不执行 \`loginctl enable-linger\`。
 
@@ -264,7 +264,7 @@ jobs:
 
           - 目标系统 Debian 12+ / Ubuntu 22.04+，amd64 / arm64
           - **安装不需要 Node.js，deb 不 Depends: nodejs，也不打包 Node、不锁 22**
-          - **Node.js >= 18 由执行 \`systemctl --user\` 的那个用户提供**（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。sudo 安装时的 root PATH 不算
+          - **Node.js >= 18 由执行 \`systemctl --user\` 的那个用户提供**（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。sudo 安装时的 root PATH 不算
           - 登录 CotfeaOS = 获得该 server 宿主机的 shell，身份是启动 \`cotfea-server\` 的那个非 root 用户
 
           ## 安装顺序（重要）

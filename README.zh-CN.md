@@ -32,7 +32,7 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 
 仅 Linux amd64 / arm64。**安装不需要 Node.js。** 两个包不 `Depends: nodejs`，
 不把 Node 打进包，也不锁 22。Node.js 18 或更新版本要由之后执行
-`systemctl --user` 的那个用户自己提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。
+`systemctl --user` 的那个用户自己提供（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。
 `sudo` 时的 root PATH 不算。Ubuntu 22.04 官方源的 Node 12.22.9 太旧，不能用来
 **启动**服务，但不会挡住安装。登录 CotfeaOS 会得到该 server 宿主机上的真实 shell，
 身份就是启动服务的那个非 root 用户。

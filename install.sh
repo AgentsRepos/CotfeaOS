@@ -204,7 +204,7 @@ print_banner() {
  nodejs package, do not bundle Node, and do not pin Node 22.
  Node.js >= 18 is required only when the user who runs systemctl --user
  starts the service. That user's own environment is searched (PATH, nvm,
- fnm, volta, asdf, nodenv, n). The root PATH used by sudo is not.
+ fnm, volta, asdf, nodenv, n, mise). The root PATH used by sudo is not.
 EOF
   printf ' This run installs: %s\n' "$(component_phrase)"
   cat <<'EOF'

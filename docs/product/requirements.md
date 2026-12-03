@@ -64,7 +64,7 @@ client(:8080) → 首次填写 server 地址 → 未初始化的 server 强制�
 - 前后端分离部署；浏览器从 client 页面**跨域**调用 server API。
 - 两包都是 **systemd 用户服务**。谁执行 `systemctl --user`，进程和终端里的 shell 就是谁，并且**不是 root**。不创建 `cotfea` 系统账号，unit 里没有 `User=`。安装者的身份不等于运行身份（变更 18 / 裁决 30）。
 - 两包 `postinst` 只对**已经在跑的用户 manager** 做 `systemctl --user daemon-reload`，**不自动 enable / start**，也**不**执行 `loginctl enable-linger`。退出登录后是否继续跑，由管理员自行 `loginctl enable-linger <用户>`。
-- **安装不依赖 Node.js**，deb **不** `Depends: nodejs`。Node.js >= 18 仍是外部环境、不打包、不锁 22；它由启动服务的那个用户提供（PATH、nvm、fnm、volta、asdf、nodenv、n）。sudo 安装时往往看不到这份 Node（变更 19 / 裁决 31）。
+- **安装不依赖 Node.js**，deb **不** `Depends: nodejs`。Node.js >= 18 仍是外部环境、不打包、不锁 22；它由启动服务的那个用户提供（PATH、nvm、fnm、volta、asdf、nodenv、n、mise）。sudo 安装时往往看不到这份 Node（变更 19 / 裁决 31；mise 见变更 21 / 裁决 32）。
 - `cotfea-service` 是唯一的管理命令，同时管 server 和 client。除 `daemon-reload` 外，每条命令必须带且只带一个服务名：`cotfea-service start server`、`cotfea-service enable --now client`。省略服务名或一次写两个名字都会报错，不会默认操作两个。`enable` / `disable` 可以带 `--now`，仍然只动那一个。`run` 由 systemd `ExecStart` 前台调用，不 fork。
 
 ## 5. 每 server 独立登录与多 server 预留
@@ -337,6 +337,19 @@ Node 仍是**运行时**外部依赖（>= 18），不打进 deb，不锁 22。�
 - `install.sh` 只用 shell。在线安装用 awk 读 GitHub Release JSON，不调用 `node`。
 - 安装前不检查 Node，缺 Node 也不失败。
 - 两个 deb **不再** `Depends: nodejs (>= 18)`。没有系统 nodejs 包时 `dpkg -i` 仍然成功。
-- 启动时由 `cotfea-service run <server|client>` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。
+- 启动时由 `cotfea-service run <server|client>` 在**该用户**的环境里找 Node >= 18。顺序是 `COTFEA_NODE`、nvm / fnm / volta / asdf / nodenv / n / mise 的默认版本、这些版本管理器里其他 >= 18 的安装，最后才是当前 PATH 上的 `node`。systemd 用户服务的默认 PATH 已包含 `/usr/local/bin` 与 `/usr/bin`，因此系统 Node 仍找得到，但不会盖住用户自己的 nvm/fnm/mise。找到后把它的目录放进 PATH，终端里也能用到同一份 `node`。mise 的目录规则见 §15。
 - root 的 PATH 不参与。`sudo systemctl --user` 会被拒绝。
 - Ubuntu 22.04 官方源 Node 12.22.9 不再挡住安装。那个用户若没有 Node >= 18，服务启动时会失败并说明原因。这是启动前提，不是安装步骤，也不算「改配置」。
+
+## 15. 变更 21：启动时自己找到 mise 的 Node（2026-12-03）
+
+systemd 用户服务不加载交互 shell 的 PATH。mise 把 Node 放在数据目录里，不在默认 PATH 上，所以只搜 nvm / fnm / volta / asdf / nodenv / n 时，mise 用户的 `cotfea-server` / `cotfea-client` 会在几十毫秒内以退出码 78 失败。`COTFEA_NODE` 仍可作为显式覆盖，但不再是 mise 用户的必要步骤，也不需要为这件事写 systemd drop-in。
+
+查找仍不执行 `mise`，也不读取用户的 shell 配置。只用安装目录里的真实二进制：
+
+- 数据目录：`MISE_DATA_DIR`，否则 `$XDG_DATA_HOME/mise`，否则 `~/.local/share/mise`。变量已设置但目录不存在时，再试下一处。
+- 安装根：目录存在的 `MISE_INSTALLS_DIR`，否则 `<数据目录>/installs`。Node 在 `node/<版本>/bin/node`。
+- 有可用的 `node/latest` 链接（mise 指向当前安装的别名，且该 Node >= 18）就用它。没有，或它低于 18，就在已安装版本里取 >= 18 的最新一个。
+- 不使用 `shims/node`。那个 shim 要再调用 `mise`，而 systemd 用户会话的 PATH 里通常没有 `mise`。
+
+顺序不变：`COTFEA_NODE` 优先，设了但不可用时不回退；已有版本管理器的默认版本仍排在 mise 之前；用户自己的安装仍优先于 PATH 上的系统 Node。软件版本保持 `0.2.0`，`API_VERSION` 仍是 `v1`。

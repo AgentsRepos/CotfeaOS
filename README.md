@@ -41,7 +41,7 @@ and administered entirely from a browser.
 Linux amd64 and arm64. Installing does **not** require Node.js, and the packages do not depend on the
 `nodejs` package, bundle Node, or pin Node 22. Node.js 18 or newer is required
 only when the user who runs `systemctl --user` starts the service. That user's
-own environment is searched (PATH, nvm, fnm, volta, asdf, nodenv, or n). The
+own environment is searched (PATH, nvm, fnm, volta, asdf, nodenv, n, or mise). The
 root PATH used by `sudo` is not. Logging in gives a real shell on the server
 host as that same non-root user.
 
