@@ -155,7 +155,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
     6 份、经 `apps/server/build.mjs` 的 ABI 惰性加载 shim 使用，workspace 安装期
     无需编译，误放行反而会在缺编译工具链的 job 触发 node-gyp 失败。
   目录树 → `dpkg-deb --build` 出 2 个 `.deb` → 各出 `tar.gz` → `sha256sum` 生成 `SHA256SUMS`。
-- **`cotfea-service` 一个命令管两个服务**：`start|stop|restart|status|enable|disable|run|env` 必须带且只带 `server` 或 `client`；`enable`/`disable` 可加 `--now`，仍只动那一个；`daemon-reload` 不带服务名。全部走 `systemctl --user`，拒绝 root，不 enable-linger。`run` 由 `ExecStart` 前台调用。
+- **`cotfea-service` 一个命令管两个服务**：`start|stop|restart|status|enable|disable|run|env|update` 必须带且只带 `server` 或 `client`；`enable`/`disable` 可加 `--now`，仍只动那一个；`daemon-reload` 不带服务名。除 `update` 外全部走 `systemctl --user`，拒绝 root，不 enable-linger。`update` 只更新被点名的那一个包，成功后只重载并 restart 那一个服务，不 enable。`run` 由 `ExecStart` 前台调用。
 - **unit 要点**：用户服务，`Type=simple`、无 `User=`、`Restart=on-failure`、
   `RestartPreventExitStatus=78`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`、
   `WantedBy=default.target`；server 加 `StateDirectory=cotfea`、`ConfigurationDirectory=cotfea`、

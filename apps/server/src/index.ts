@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   if (!Number.isInteger(nodeMajor) || nodeMajor < 18) {
     process.stderr.write(
-      `[cotfea-server] Node.js ${process.versions.node} is older than 18. The account that runs systemctl --user must provide Node.js >= 18 (PATH, nvm, fnm, volta, asdf, or n).\n`,
+      `[cotfea-server] Node.js ${process.versions.node} is older than 18. The account that runs systemctl --user must provide Node.js >= 18 (PATH, nvm, fnm, volta, asdf, nodenv, n, or mise).\n`,
     );
     process.exit(ROOT_REFUSAL_EXIT);
   }

@@ -199,6 +199,15 @@ cotfea-service enable --now server
 cotfea-service enable --now client
 ```
 
+把已经安装的一个包更新到最新已发布 Release 时，用拥有该服务的普通用户执行，不要在命令前面加 sudo：
+
+```sh
+cotfea-service update server
+cotfea-service update client
+```
+
+每条命令只更新那一个包。`install.sh` 会校验该 Release 的 `SHA256SUMS`。版本已经相同则不重装、不重启；本机版本比已发布更新则不降级。否则 `update` 会请求 sudo 写入 `/usr`（这时可能要输入密码），然后重载用户 manager，并只重启那一个服务。它不会 enable，也不会 enable-linger。没有 `~/.local` 安装。
+
 然后打开 `http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
 推送 `v*` tag，或手动运行 Release workflow。pull request 不会发布 Release。
 

@@ -10,6 +10,7 @@
 #   sudo ./install.sh ./dist amd64
 #   ./install.sh --download
 #   ./install.sh --download server
+#   ./install.sh --print-latest
 #
 # Online mode reads the latest stable GitHub Release, checks SHA256SUMS, and
 # installs over HTTPS. Debian/Ubuntu (dpkg) gets .deb packages. Without dpkg,
@@ -38,6 +39,7 @@ API="https://api.github.com/repos/${REPO}/releases/latest"
 INSTALL_URL="https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh"
 
 download_only=0
+print_latest_only=0
 force_online=0
 explicit_local=0
 implicit_local=0
@@ -102,6 +104,9 @@ later, in the home of the user who starts the service.
                   server or client: sudo ./install.sh --local server
   DIR [ARCH]      same as --local. ARCH is amd64 or arm64
   --online        use the latest GitHub Release even if ./dist exists
+  --print-latest  print the latest stable GitHub Release tag and exit.
+                  Does not install, does not require root, and does not
+                  read a local directory.
   --download      save SHA256SUMS and this architecture's packages here
   --arch ARCH     amd64 or arm64 (default: this machine)
   server          only cotfea-server (also --server)
@@ -1145,6 +1150,10 @@ parse_args() {
         force_online=1
         shift
         ;;
+      --print-latest)
+        print_latest_only=1
+        shift
+        ;;
       --server)
         want_server=1
         shift
@@ -1205,6 +1214,12 @@ parse_args() {
     take_positional "$1"
     shift
   done
+  if [ "$print_latest_only" -eq 1 ]; then
+    if [ "$explicit_local" -eq 1 ] || [ "$download_only" -eq 1 ] || [ "$force_online" -eq 1 ] || [ -n "$arch" ] || [ "$want_server" -eq 1 ] || [ "$want_client" -eq 1 ]; then
+      die "--print-latest prints the latest GitHub Release tag and takes no other arguments"
+    fi
+    return 0
+  fi
   if [ "$want_server" -eq 0 ] && [ "$want_client" -eq 0 ]; then
     want_server=1
     want_client=1
@@ -1220,6 +1235,16 @@ parse_args() {
 main() {
   parse_args "$@"
   require_linux
+  if [ "$print_latest_only" -eq 1 ]; then
+    host_arch=$(detect_arch)
+    arch=$host_arch
+    trap cleanup EXIT INT TERM
+    tmp=$(mktemp -d)
+    : > "$tmp/.cotfea-install-tmp"
+    fetch_latest
+    printf '%s\n' "$tag"
+    exit 0
+  fi
   host_arch=$(detect_arch)
   if [ -z "$arch" ]; then
     arch=$host_arch

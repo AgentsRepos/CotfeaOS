@@ -16,5 +16,5 @@ Description: CotfeaOS client - static Web Desktop served on :8080
  .
  The built-in static server needs Node.js >= 18 when the user starts it.
  Node is not bundled and this package does not Depend on nodejs. The account
- that runs systemctl --user supplies Node, including nvm/fnm and similar.
+ that runs systemctl --user supplies Node, including nvm, fnm, and mise.
  This package does not depend on cotfea-server and can be installed alone.

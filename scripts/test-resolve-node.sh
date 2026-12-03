@@ -341,3 +341,312 @@ set -e
 printf 'ok run client refuses root\n'
 
 printf 'resolve-node checks passed\n'
+
+# update compares one package with install.sh --print-latest. Stubs stand in
+# for dpkg-query, sudo, and the installer. PATH is only the stub dir plus
+# /bin, so the real sudo and dpkg-query are not used.
+installer=$workdir/install.sh
+cat > "$installer" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$INSTALL_LOG"
+if [ "$1" = "--print-latest" ]; then
+  printf '%s\n' "${PUBLISHED_TAG:-v0.2.0}"
+  exit 0
+fi
+exit "${INSTALL_RC:-0}"
+EOF
+chmod 755 "$installer"
+cat > "$idbin/dpkg-query" <<'EOF'
+#!/bin/sh
+pkg=
+for arg in "$@"; do
+  pkg=$arg
+done
+case "$pkg" in
+  cotfea-server) ver=${SERVER_VER:-} ;;
+  cotfea-client) ver=${CLIENT_VER:-} ;;
+  *) ver= ;;
+esac
+if [ -z "$ver" ] || [ "$ver" = missing ]; then
+  echo "no packages found matching $pkg" >&2
+  exit 1
+fi
+printf 'install ok installed %s\n' "$ver"
+EOF
+chmod 755 "$idbin/dpkg-query"
+cat > "$idbin/sudo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SUDO_LOG"
+if [ "${SUDO_RC:-0}" != 0 ]; then
+  exit "$SUDO_RC"
+fi
+if [ "$1" = "--" ]; then
+  shift
+fi
+"$@"
+EOF
+chmod 755 "$idbin/sudo"
+cleanbin=$workdir/cleanbin
+mkdir -p "$cleanbin"
+ln -s /bin/sh "$cleanbin/sh"
+ln -s "$(command -v cat)" "$cleanbin/cat"
+cat > "$idbin/id" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-u" ]; then
+  printf '%s\n' 1000
+  exit 0
+fi
+exit 1
+EOF
+
+reset_update_logs() {
+  : > "$workdir/sudo.log"
+  : > "$workdir/install.log"
+  : > "$workdir/systemctl.log"
+}
+
+run_update() {
+  env PATH="$idbin:$cleanbin" HOME="$home" \
+    SUDO_LOG="$workdir/sudo.log" \
+    INSTALL_LOG="$workdir/install.log" \
+    SYSTEMCTL_LOG="$workdir/systemctl.log" \
+    SERVER_VER="${SERVER_VER:-}" \
+    CLIENT_VER="${CLIENT_VER:-}" \
+    PUBLISHED_TAG="${PUBLISHED_TAG:-v0.2.0}" \
+    SUDO_RC="${SUDO_RC:-0}" \
+    COTFEA_INSTALL_SH="$installer" \
+    "$helper" update "$@"
+}
+
+SERVER_VER=0.2.0
+CLIENT_VER=0.1.0
+PUBLISHED_TAG=v0.2.0
+SUDO_RC=0
+reset_update_logs
+run_update server >"$workdir/update-same.txt"
+grep -F -q 'already at the latest published release' "$workdir/update-same.txt" || fail "same version did not say so" "$workdir/update-same.txt"
+grep -F -qx -- '--print-latest' "$workdir/install.log" || fail "same version did not ask for the tag" "$workdir/update-same.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "same version reinstalled" "$workdir/update-same.txt"
+fi
+if [ -s "$workdir/sudo.log" ] || [ -s "$workdir/systemctl.log" ]; then
+  fail "same version called sudo or systemctl" "$workdir/update-same.txt"
+fi
+printf 'ok update server already latest does not reinstall\n'
+
+SERVER_VER=0.3.0
+PUBLISHED_TAG=v0.2.0
+reset_update_logs
+run_update server >"$workdir/update-newer.txt"
+grep -F -q 'not downgrading' "$workdir/update-newer.txt" || fail "newer install did not refuse downgrade" "$workdir/update-newer.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "newer install was downgraded" "$workdir/update-newer.txt"
+fi
+if [ -s "$workdir/sudo.log" ] || [ -s "$workdir/systemctl.log" ]; then
+  fail "downgrade refusal called sudo or systemctl" "$workdir/update-newer.txt"
+fi
+printf 'ok update does not downgrade\n'
+
+SERVER_VER=0.2.0-1
+PUBLISHED_TAG=v0.2.0
+reset_update_logs
+run_update server >"$workdir/update-rev.txt"
+grep -F -q 'not downgrading' "$workdir/update-rev.txt" || fail "debian revision was treated as older" "$workdir/update-rev.txt"
+printf 'ok packaging revision newer than the tag is not downgraded\n'
+
+SERVER_VER=0.9.0
+CLIENT_VER=0.10.0
+PUBLISHED_TAG=v0.10.0
+reset_update_logs
+run_update server >"$workdir/update-old.txt"
+grep -F -q 'password prompt is expected' "$workdir/update-old.txt" || fail "upgrade did not warn about sudo" "$workdir/update-old.txt"
+grep -F -q 'not enable' "$workdir/update-old.txt" || fail "upgrade did not say it skips enable" "$workdir/update-old.txt"
+grep -F -q -- '--online server' "$workdir/install.log" || fail "upgrade did not install only server" "$workdir/update-old.txt"
+if grep -F -q -- 'client' "$workdir/install.log"; then
+  fail "update server also named client" "$workdir/update-old.txt"
+fi
+grep -F -q -- "-- sh $installer --online server" "$workdir/sudo.log" || fail "upgrade did not sudo install.sh" "$workdir/update-old.txt"
+grep -F -qx -- '--user daemon-reload' "$workdir/systemctl.log" || fail "upgrade did not daemon-reload" "$workdir/update-old.txt"
+grep -F -qx -- '--user restart cotfea-server.service' "$workdir/systemctl.log" || fail "upgrade did not restart only the server" "$workdir/update-old.txt"
+if grep -F -q -- 'cotfea-client' "$workdir/systemctl.log"; then
+  fail "update server restarted the client" "$workdir/update-old.txt"
+fi
+if grep -F -q -- 'enable' "$workdir/systemctl.log"; then
+  fail "update enabled a unit" "$workdir/update-old.txt"
+fi
+printf 'ok update server installs an older package and restarts only that service\n'
+
+reset_update_logs
+run_update client >"$workdir/update-client-same.txt"
+grep -F -q 'already at the latest published release' "$workdir/update-client-same.txt" || fail "client version was ignored" "$workdir/update-client-same.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "update client reinstalled a current client" "$workdir/update-client-same.txt"
+fi
+printf 'ok update client compares cotfea-client, not cotfea-server\n'
+
+SERVER_VER=missing
+PUBLISHED_TAG=v0.2.0
+reset_update_logs
+run_update server >"$workdir/update-missing.txt"
+grep -F -q 'is not installed' "$workdir/update-missing.txt" || fail "missing package was not installed" "$workdir/update-missing.txt"
+grep -F -q -- '--online server' "$workdir/install.log" || fail "missing package did not install server" "$workdir/update-missing.txt"
+printf 'ok update installs a package that is not installed\n'
+
+SERVER_VER=0.1.0
+PUBLISHED_TAG=v0.2.0
+rm -f "$idbin/sudo"
+reset_update_logs
+set +e
+run_update server >"$workdir/update-nosudo.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "missing sudo exited $rc" "$workdir/update-nosudo.txt"
+grep -F -q 'sudo is required' "$workdir/update-nosudo.txt" || fail "missing sudo had no error" "$workdir/update-nosudo.txt"
+grep -F -q 'home directory was not created' "$workdir/update-nosudo.txt" || fail "missing sudo did not refuse a home install" "$workdir/update-nosudo.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "missing sudo still installed" "$workdir/update-nosudo.txt"
+fi
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "missing sudo called systemctl" "$workdir/update-nosudo.txt"
+fi
+printf 'ok update stops when sudo is missing\n'
+
+cat > "$idbin/sudo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SUDO_LOG"
+if [ "${SUDO_RC:-0}" != 0 ]; then
+  exit "$SUDO_RC"
+fi
+if [ "$1" = "--" ]; then
+  shift
+fi
+"$@"
+EOF
+chmod 755 "$idbin/sudo"
+SUDO_RC=1
+reset_update_logs
+set +e
+run_update server >"$workdir/update-sudofail.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "failed sudo exited $rc" "$workdir/update-sudofail.txt"
+grep -F -q 'sudo install.sh --online server failed' "$workdir/update-sudofail.txt" || fail "failed sudo had no error" "$workdir/update-sudofail.txt"
+grep -F -q 'home-directory install was not used' "$workdir/update-sudofail.txt" || fail "failed sudo fell back toward a home install" "$workdir/update-sudofail.txt"
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "failed sudo called systemctl" "$workdir/update-sudofail.txt"
+fi
+printf 'ok update stops when sudo fails\n'
+SUDO_RC=0
+
+rm -f "$idbin/dpkg-query"
+reset_update_logs
+set +e
+run_update server >"$workdir/update-noquery.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "missing dpkg-query exited $rc" "$workdir/update-noquery.txt"
+grep -F -q 'dpkg-query is unavailable' "$workdir/update-noquery.txt" || fail "missing dpkg-query had no error" "$workdir/update-noquery.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "missing dpkg-query still installed" "$workdir/update-noquery.txt"
+fi
+printf 'ok update does not guess without dpkg-query\n'
+cat > "$idbin/dpkg-query" <<'EOF'
+#!/bin/sh
+pkg=
+for arg in "$@"; do
+  pkg=$arg
+done
+case "$pkg" in
+  cotfea-server) ver=${SERVER_VER:-} ;;
+  cotfea-client) ver=${CLIENT_VER:-} ;;
+  *) ver= ;;
+esac
+if [ -z "$ver" ] || [ "$ver" = missing ]; then
+  echo "no packages found matching $pkg" >&2
+  exit 1
+fi
+printf 'install ok installed %s\n' "$ver"
+EOF
+chmod 755 "$idbin/dpkg-query"
+
+SERVER_VER=not-a-version
+reset_update_logs
+set +e
+run_update server >"$workdir/update-badver.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "unreadable version exited $rc" "$workdir/update-badver.txt"
+grep -F -q 'cannot compare' "$workdir/update-badver.txt" || fail "unreadable version had no error" "$workdir/update-badver.txt"
+if grep -F -q -- '--online' "$workdir/install.log"; then
+  fail "unreadable version still installed" "$workdir/update-badver.txt"
+fi
+printf 'ok update does not guess an unreadable version\n'
+
+set +e
+run_update >"$workdir/update-noname.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "update without a service name exited $rc" "$workdir/update-noname.txt"
+grep -F -q 'exactly one service name' "$workdir/update-noname.txt" || fail "missing update name was unclear" "$workdir/update-noname.txt"
+printf 'ok update requires a service name\n'
+
+set +e
+run_update server client >"$workdir/update-both.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "update of two services exited $rc" "$workdir/update-both.txt"
+grep -F -q 'one service only' "$workdir/update-both.txt" || fail "two-service update was unclear" "$workdir/update-both.txt"
+printf 'ok update cannot operate on both services\n'
+
+cat > "$idbin/id" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-u" ]; then
+  printf '%s\n' 0
+  exit 0
+fi
+exit 1
+EOF
+SERVER_VER=0.9.0
+PUBLISHED_TAG=v0.10.0
+reset_update_logs
+set +e
+run_update server >"$workdir/update-root.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "root update exited $rc" "$workdir/update-root.txt"
+grep -F -q 'this shell is root' "$workdir/update-root.txt" || fail "root update did not explain itself" "$workdir/update-root.txt"
+grep -F -q 'cotfea-service restart server' "$workdir/update-root.txt" || fail "root update did not name the restart" "$workdir/update-root.txt"
+grep -F -q -- '--online server' "$workdir/install.log" || fail "root update did not install" "$workdir/update-root.txt"
+if [ -s "$workdir/sudo.log" ]; then
+  fail "root update called sudo" "$workdir/update-root.txt"
+fi
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "root update called systemctl --user" "$workdir/update-root.txt"
+fi
+printf 'ok root update installs and does not call systemctl --user\n'
+
+reset_update_logs
+set +e
+env PATH="$idbin:/bin" HOME="$home" SYSTEMCTL_LOG="$workdir/systemctl.log" \
+  "$helper" update >"$workdir/update-root-name.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "root update without a name exited $rc" "$workdir/update-root-name.txt"
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "root update without a name called systemctl" "$workdir/update-root-name.txt"
+fi
+printf 'ok root update without a service name is refused\n'
+
+: > "$workdir/systemctl.log"
+set +e
+env PATH="$idbin:/bin" HOME="$home" SYSTEMCTL_LOG="$workdir/systemctl.log" \
+  "$helper" start server >"$workdir/root-start-again.txt" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 78 ] || fail "root start after update support exited $rc"
+if [ -s "$workdir/systemctl.log" ]; then
+  fail "root start called systemctl"
+fi
+printf 'ok root is still refused for start\n'
+
+printf 'update checks passed\n'

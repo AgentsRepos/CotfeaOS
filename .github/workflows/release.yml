@@ -265,6 +265,7 @@ jobs:
           - 目标系统 Debian 12+ / Ubuntu 22.04+，amd64 / arm64
           - **安装不需要 Node.js，deb 不 Depends: nodejs，也不打包 Node、不锁 22**
           - **Node.js >= 18 由执行 \`systemctl --user\` 的那个用户提供**（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。sudo 安装时的 root PATH 不算
+          - 更新单个已安装包：\`cotfea-service update server\` 或 \`cotfea-service update client\`。已经是最新已发布版本则不重装、不重启；本地版本更新则不降级。不要用 sudo 运行 \`cotfea-service\` 本身
           - 登录 CotfeaOS = 获得该 server 宿主机的 shell，身份是启动 \`cotfea-server\` 的那个非 root 用户
 
           ## 安装顺序（重要）

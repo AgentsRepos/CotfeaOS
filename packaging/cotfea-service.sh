@@ -10,28 +10,46 @@
 #   cotfea-service daemon-reload
 #   cotfea-service env server
 #   cotfea-service run server          (systemd ExecStart only)
+#   cotfea-service update server
+#   cotfea-service update client
 #
-# Every start/stop/restart/status/enable/disable/run/env names exactly one
-# of: server, client. Omitting the name is an error. Naming both is an error.
-# daemon-reload reloads this user's systemd manager and takes no service name.
+# Every start/stop/restart/status/enable/disable/run/env/update names exactly
+# one of: server, client. Omitting the name is an error. Naming both is an
+# error. daemon-reload reloads this user's systemd manager and takes no
+# service name.
 #
-# Always systemctl --user. Root is refused. This script does not enable linger
-# and does not use sudo.
-# Exit 78 when uid is 0 (units set RestartPreventExitStatus=78).
+# start/stop/restart/status/enable/disable/run/env/daemon-reload always use
+# systemctl --user and refuse root (exit 78). They do not use sudo and do
+# not enable linger.
+#
+# update installs the latest published package for that one service by running
+# install.sh from this repository's main branch. install.sh checks the
+# release SHA256SUMS. Packages live under /usr; there is no home-directory
+# install. A non-root update asks sudo to run install.sh and says that a
+# password prompt is expected. If sudo is missing or fails, update stops.
+# The same version is not reinstalled and is not restarted. A newer local
+# package is not downgraded. After a newer package is installed, update
+# daemon-reloads this user's manager and restarts only that service. It does
+# not enable the unit and does not enable linger. If update itself is root,
+# it runs install.sh directly and does not call systemctl --user.
 set -e
 
 SERVER_UNIT="cotfea-server.service"
 CLIENT_UNIT="cotfea-client.service"
 SERVER_ENTRY="/usr/lib/cotfea-server/server.mjs"
 CLIENT_ENTRY="/usr/lib/cotfea-client/serve.mjs"
+INSTALLER_URL="https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh"
+install_tmp=
 
 usage() {
     cat >&2 <<'EOF'
 Usage: cotfea-service <command> <server|client> [--now]
        cotfea-service daemon-reload
+       cotfea-service update <server|client>
 
 One command operates on one service. It never starts, stops, restarts,
-enables, or disables both units together. Omitting the service name is an error.
+enables, disables, or updates both units together. Omitting the service
+name is an error.
 
   start <server|client>           systemctl --user start
   stop <server|client>            systemctl --user stop
@@ -42,10 +60,15 @@ enables, or disables both units together. Omitting the service name is an error.
   env <server|client>             print paths for that one service
   run <server|client>             foreground (systemd ExecStart only)
   daemon-reload                   systemctl --user daemon-reload
+  update <server|client>          install the latest published package for
+                                  that service, then reload and restart only
+                                  that service. Does not enable.
 
-Do not prefix these commands with sudo. Root is refused.
+Do not prefix these commands with sudo. Root is refused for every command
+except update. update asks sudo itself when it needs to write /usr.
 This script does not run loginctl enable-linger.
 一条命令只操作一个服务。省略服务名会报错，不会默认操作两个。
+update server 只更新 cotfea-server，update client 只更新 cotfea-client。
 EOF
     exit 2
 }
@@ -206,6 +229,347 @@ parse_service_args() {
     fi
 }
 
+pkg_num() {
+    n=$1
+    while :; do
+        case "$n" in
+            0) break ;;
+            0*) n=${n#0} ;;
+            *) break ;;
+        esac
+    done
+    [ -n "$n" ] || n=0
+    printf '%s' "$n"
+}
+
+norm_ver() {
+    v=$1
+    while :; do
+        case "$v" in
+            [[:space:]]*) v=${v#?} ;;
+            *[[:space:]]) v=${v%?} ;;
+            *) break ;;
+        esac
+    done
+    case "$v" in
+        v*) v=${v#v} ;;
+    esac
+    case "$v" in
+        [0-9]*:*) v=${v#*:} ;;
+    esac
+    printf '%s' "$v"
+}
+
+# stdout is newer, older, or same: how installed ($1) compares with published ($2).
+# return 1 when either value is not a dotted numeric version, optionally
+# with a numeric Debian revision.
+pkg_relation() {
+    a=$(norm_ver "$1")
+    b=$(norm_ver "$2")
+    [ -n "$a" ] && [ -n "$b" ] || return 1
+    case "$a" in
+        [0-9]*) ;;
+        *) return 1 ;;
+    esac
+    case "$b" in
+        [0-9]*) ;;
+        *) return 1 ;;
+    esac
+    case "$a" in
+        *-*) a_up=${a%%-*}; a_rev=${a#*-} ;;
+        *) a_up=$a; a_rev= ;;
+    esac
+    case "$b" in
+        *-*) b_up=${b%%-*}; b_rev=${b#*-} ;;
+        *) b_up=$b; b_rev= ;;
+    esac
+    up=$(cmp_dot "$a_up" "$b_up") || return 1
+    case "$up" in
+        newer|older)
+            printf '%s\n' "$up"
+            return 0
+            ;;
+        same) ;;
+        *) return 1 ;;
+    esac
+    if [ -z "$a_rev" ] && [ -z "$b_rev" ]; then
+        printf 'same\n'
+        return 0
+    fi
+    if [ -z "$a_rev" ]; then
+        printf 'older\n'
+        return 0
+    fi
+    if [ -z "$b_rev" ]; then
+        printf 'newer\n'
+        return 0
+    fi
+    case "$a_rev" in
+        *[!0-9]*) return 1 ;;
+    esac
+    case "$b_rev" in
+        *[!0-9]*) return 1 ;;
+    esac
+    a_rev=$(pkg_num "$a_rev")
+    b_rev=$(pkg_num "$b_rev")
+    if [ "$a_rev" -gt "$b_rev" ]; then
+        printf 'newer\n'
+    elif [ "$a_rev" -lt "$b_rev" ]; then
+        printf 'older\n'
+    else
+        printf 'same\n'
+    fi
+}
+
+cmp_dot() {
+    x=$1
+    y=$2
+    while [ -n "$x" ] || [ -n "$y" ]; do
+        case "$x" in
+            *.*) xa=${x%%.*}; x=${x#*.} ;;
+            *) xa=${x:-0}; x= ;;
+        esac
+        case "$y" in
+            *.*) ya=${y%%.*}; y=${y#*.} ;;
+            *) ya=${y:-0}; y= ;;
+        esac
+        case "$xa" in
+            ''|*[!0-9]*) return 1 ;;
+        esac
+        case "$ya" in
+            ''|*[!0-9]*) return 1 ;;
+        esac
+        xa=$(pkg_num "$xa")
+        ya=$(pkg_num "$ya")
+        if [ "$xa" -gt "$ya" ]; then
+            printf 'newer\n'
+            return 0
+        fi
+        if [ "$xa" -lt "$ya" ]; then
+            printf 'older\n'
+            return 0
+        fi
+    done
+    printf 'same\n'
+}
+
+# stdout is the installed version. return 1 when the package is not installed.
+# return 2 when dpkg-query itself is unavailable, so update does not guess.
+installed_version() {
+    pkg=$1
+    command -v dpkg-query >/dev/null 2>&1 || return 2
+    line=$(dpkg-query -W -f '${Status} ${Version}' "$pkg" 2>/dev/null) || return 1
+    case "$line" in
+        "install ok installed "*)
+            printf '%s\n' "${line#install ok installed }"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+cleanup_installer() {
+    if [ -n "${install_tmp:-}" ]; then
+        rm -f "$install_tmp"
+        install_tmp=
+    fi
+}
+
+resolve_installer() {
+    if [ -n "${COTFEA_INSTALL_SH:-}" ]; then
+        case "$COTFEA_INSTALL_SH" in
+            /*)
+                if [ ! -f "$COTFEA_INSTALL_SH" ]; then
+                    echo "cotfea-service: COTFEA_INSTALL_SH not found: $COTFEA_INSTALL_SH" >&2
+                    exit 1
+                fi
+                printf '%s\n' "$COTFEA_INSTALL_SH"
+                return 0
+                ;;
+            *)
+                echo "cotfea-service: COTFEA_INSTALL_SH must be an absolute path" >&2
+                exit 2
+                ;;
+        esac
+    fi
+    dir=$(script_dir)
+    if [ -f "$dir/install.sh" ]; then
+        printf '%s\n' "$dir/install.sh"
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || {
+        echo "cotfea-service: install.sh is not next to cotfea-service, and curl is not available to fetch it." >&2
+        exit 1
+    }
+    install_tmp=$(mktemp)
+    trap cleanup_installer EXIT
+    echo "cotfea-service: fetching install.sh from ${INSTALLER_URL}." >&2
+    echo "cotfea-service: package files are still checked with that release's SHA256SUMS." >&2
+    curl -fsSL --proto '=https' --proto-redir '=https' -o "$install_tmp" "$INSTALLER_URL" || {
+        echo "cotfea-service: could not download install.sh" >&2
+        exit 1
+    }
+    first=$(sed -n '1p' "$install_tmp" || true)
+    case "$first" in
+        "#!"*) ;;
+        *)
+            echo "cotfea-service: downloaded install.sh does not start with a shell shebang" >&2
+            exit 1
+            ;;
+    esac
+    if ! grep -q 'SHA256SUMS' "$install_tmp"; then
+        echo "cotfea-service: downloaded install.sh does not verify SHA256SUMS" >&2
+        exit 1
+    fi
+    printf '%s\n' "$install_tmp"
+}
+
+run_installer() {
+    selector=$1
+    printf '%s\n' "cotfea-service: updating the system install of cotfea-${selector} under /usr."
+    printf '%s\n' "cotfea-service: install.sh --online ${selector} checks that release's SHA256SUMS and installs only that package."
+    printf '%s\n' "cotfea-service: the unit is not enabled, and linger is not enabled."
+    if [ "$(id -u)" -eq 0 ]; then
+        sh "$installer" --online "$selector"
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        cat >&2 <<EOF
+cotfea-service: sudo is required to update /usr and was not found.
+cotfea-service: the install was not changed. A copy under the home directory was not created.
+cotfea-service: re-run the installer as root: sh ${installer} --online ${selector}
+EOF
+        exit 1
+    fi
+    printf '%s\n' "cotfea-service: requesting sudo to run install.sh --online ${selector}. A password prompt is expected when this account has no cached sudo credential."
+    if ! sudo -- sh "$installer" --online "$selector"; then
+        cat >&2 <<EOF
+cotfea-service: sudo install.sh --online ${selector} failed.
+cotfea-service: the system install was not changed. A home-directory install was not used instead.
+EOF
+        exit 1
+    fi
+}
+
+cmd_update() {
+    if [ $# -eq 0 ]; then
+        echo "cotfea-service: update needs exactly one service name (server or client)." >&2
+        usage
+    fi
+    svc=
+    for arg in "$@"; do
+        case "$arg" in
+            server|client)
+                if [ -n "$svc" ]; then
+                    echo "cotfea-service: update operates on one service only." >&2
+                    usage
+                fi
+                svc=$arg
+                ;;
+            *)
+                echo "cotfea-service: unknown argument: $arg" >&2
+                usage
+                ;;
+        esac
+    done
+    case "$svc" in
+        server) pkg=cotfea-server; unit=$SERVER_UNIT ;;
+        client) pkg=cotfea-client; unit=$CLIENT_UNIT ;;
+        *)
+            echo "cotfea-service: update needs exactly one service name (server or client)." >&2
+            usage
+            ;;
+    esac
+
+    installer=$(resolve_installer)
+    published_text=$(sh "$installer" --print-latest) || {
+        echo "cotfea-service: could not read the latest published CotfeaOS release" >&2
+        exit 1
+    }
+    published=$(norm_ver "$published_text")
+    case "$published_text" in
+        *'
+'*)
+            echo "cotfea-service: unexpected release tag: ${published_text}" >&2
+            exit 1
+            ;;
+    esac
+    case "$published" in
+        [0-9]*) ;;
+        *)
+            echo "cotfea-service: unexpected release tag: ${published_text}" >&2
+            exit 1
+            ;;
+    esac
+
+    ver_rc=0
+    installed=$(installed_version "$pkg") || ver_rc=$?
+    case "$ver_rc" in
+        0)
+            relation=$(pkg_relation "$installed" "$published") || {
+                echo "cotfea-service: cannot compare installed ${pkg} ${installed} with published tag ${published_text}" >&2
+                echo "cotfea-service: not changing the install, and not restarting." >&2
+                exit 1
+            }
+            ;;
+        1)
+            installed=
+            relation=older
+            ;;
+        *)
+            echo "cotfea-service: cannot read the installed version of ${pkg} (dpkg-query is unavailable)." >&2
+            echo "cotfea-service: not changing the install, and not restarting." >&2
+            exit 1
+            ;;
+    esac
+
+    case "$relation" in
+        same)
+            cat <<EOF
+cotfea-service: ${pkg} is already at the latest published release ${published_text}.
+cotfea-service: installed version is ${installed}. Leaving the current files in place.
+cotfea-service: not reinstalling, and not restarting.
+EOF
+            return 0
+            ;;
+        newer)
+            cat <<EOF
+cotfea-service: installed ${pkg} ${installed} is newer than the latest published release ${published_text}.
+cotfea-service: not downgrading, and not restarting.
+EOF
+            return 0
+            ;;
+        older) ;;
+        *)
+            echo "cotfea-service: cannot compare installed ${pkg} with published tag ${published_text}" >&2
+            exit 1
+            ;;
+    esac
+
+    if [ -n "$installed" ]; then
+        printf '%s\n' "cotfea-service: installed ${pkg} is ${installed}; latest published release is ${published_text}."
+    else
+        printf '%s\n' "cotfea-service: ${pkg} is not installed. Installing published release ${published_text}."
+    fi
+    run_installer "$svc"
+    printf '%s\n' "cotfea-service: package install succeeded. Reloading the user manager, then restarting only ${unit}."
+    printf '%s\n' "cotfea-service: this does not enable the unit and does not enable linger."
+    if [ "$(id -u)" -eq 0 ]; then
+        cat >&2 <<EOF
+cotfea-service: the package update finished, but this shell is root.
+cotfea-service: the user unit was not reloaded or restarted. Run these as the account that owns it:
+  cotfea-service daemon-reload
+  cotfea-service restart ${svc}
+EOF
+        exit 1
+    fi
+    require_systemctl update
+    prepare_user_session
+    systemctl --user daemon-reload
+    systemctl --user restart "$unit"
+}
+
 user_systemctl() {
     verb=$1
     refuse_root
@@ -220,10 +584,15 @@ user_systemctl() {
     exec systemctl --user "$verb" "$UNIT"
 }
 
-refuse_root
-[ $# -ge 1 ] || usage
-cmd=$1
-shift
+if [ $# -ge 1 ] && [ "$1" = update ]; then
+    cmd=$1
+    shift
+else
+    refuse_root
+    [ $# -ge 1 ] || usage
+    cmd=$1
+    shift
+fi
 
 case "$cmd" in
     daemon-reload)
@@ -289,6 +658,9 @@ case "$cmd" in
             exec "$node_bin" "$SERVER_ENTRY" "$@"
         fi
         exec "$node_bin" "$CLIENT_ENTRY" "$@"
+        ;;
+    update)
+        cmd_update "$@"
         ;;
     env)
         if [ $# -ne 1 ]; then

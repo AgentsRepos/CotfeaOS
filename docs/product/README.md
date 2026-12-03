@@ -67,6 +67,9 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > 的 Node（`installs/node/latest` 或已安装版本里 >= 18 的最新一个），不再要求 mise
 > 用户手工设置 `COTFEA_NODE`。
 >
+> **变更 22 / 裁决 33**：`cotfea-service update server` 与 `cotfea-service update client`
+> 分别把那一个包更新到最新已发布 Release。已经是最新则不重装不重启；本地更新则不降级。
+>
 > **实现状态**：窗口与终端是**本期必须落地的实现项**，非占位、非后续迭代。
 > 详见 [requirements.md](requirements.md) §6 与 [acceptance.md](acceptance.md)
 > 通过标准；占位仅限后续四组件的桌面图标。
