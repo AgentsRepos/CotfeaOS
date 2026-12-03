@@ -23,7 +23,7 @@ Description: CotfeaOS server - Node API and terminal PTY/WS backend
  .
  Node.js >= 18 is an external runtime dependency and is NOT bundled.
  This package does not Depend on nodejs: the account that later runs
- systemctl --user supplies Node (PATH, nvm, fnm, volta, asdf, or n).
+ systemctl --user supplies Node (PATH, nvm, fnm, volta, asdf, nodenv, n, or mise).
  sudo during installation often cannot see that Node.
  This package does not depend on cotfea-client and can be installed alone.
  Installing the files may require root. Starting the service does not.

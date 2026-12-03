@@ -297,6 +297,7 @@ grep -F -q -- 'sh -s -- client' "$help_log" || fail "help missing client selecto
 grep -F -q -- '0.0.0.0:8080' "$help_log" || fail "help missing client listen address" "$help_log"
 grep -F -q -- '127.0.0.1:8081' "$help_log" || fail "help missing server listen address" "$help_log"
 grep -F -q -- '--local server' "$help_log" || fail "help missing directory named server" "$help_log"
+grep -F -q -- '--print-latest' "$help_log" || fail "help missing --print-latest" "$help_log"
 
 empty=$WORKDIR/empty
 mkdir -p "$empty"
@@ -447,6 +448,27 @@ if grep -F -q 'curl: (22)' "$WORKDIR/no-release.txt"; then
 fi
 grep -F -q "sudo ./install.sh --local ./dist" "$WORKDIR/no-release.txt" || fail "no-release path missing local build hint" "$WORKDIR/no-release.txt"
 assert_https_curl "$WORKDIR/curl-404.log"
+
+: > "$WORKDIR/curl-print.log"
+print_out=$(env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-print.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --print-latest' sh "$impl" "$INSTALL")
+[ "$print_out" = "v0.1.0" ] || fail "print-latest printed [$print_out]" 
+print_calls=$(wc -l < "$WORKDIR/curl-print.log" | tr -d ' ')
+if [ "$print_calls" -ne 1 ]; then
+  fail "print-latest made $print_calls curl calls"
+fi
+grep -F -q 'api.github.com' "$WORKDIR/curl-print.log" || fail "print-latest did not read the release API"
+if grep -F -q 'SHA256SUMS' "$WORKDIR/curl-print.log"; then
+  fail "print-latest downloaded release files"
+fi
+assert_https_curl "$WORKDIR/curl-print.log"
+printf 'ok print-latest prints the tag without installing\n'
+
+expect_fail "print-latest no release" "no published GitHub Release" "$WORKDIR/print-404.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-print-404.log" CURL_MODE=404 \
+  /bin/sh "$INSTALL" --print-latest
+expect_fail "print-latest rejects extra arguments" "takes no other arguments" "$WORKDIR/print-extra.txt" \
+  /bin/sh "$INSTALL" --print-latest server
 
 : > "$WORKDIR/curl-http.log"
 http_fix=$WORKDIR/http-fix

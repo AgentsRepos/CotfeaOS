@@ -16,7 +16,7 @@ CotfeaOS 的 API 服务。它**只提供 `/api/*`**，默认监听
 
 | 项 | 选型 |
 |---|---|
-| 运行时 | Node.js **>= 18**，由执行 `systemctl --user` 的用户提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）；deb **不** `Depends: nodejs`、不 vendor、不锁 22、不硬编码 node 路径 |
+| 运行时 | Node.js **>= 18**，由执行 `systemctl --user` 的用户提供（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）；deb **不** `Depends: nodejs`、不 vendor、不锁 22、不硬编码 node 路径 |
 | 框架 | Hono on Node + TypeScript（`hono`、`@hono/node-server` 1.x、`@hono/node-ws`）。上一选型：Fastify 4。不用 2.x 适配器，因其要求 Node ≥ 20 |
 | 构建 | esbuild 打包为单个 `dist/server.mjs` |
 | 账号库 | 纯 JS 原子 JSON 文件（不用 SQLite / `node:sqlite` / `better-sqlite3`） |

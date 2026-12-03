@@ -41,7 +41,7 @@ and administered entirely from a browser.
 Linux amd64 and arm64. Installing does **not** require Node.js, and the packages do not depend on the
 `nodejs` package, bundle Node, or pin Node 22. Node.js 18 or newer is required
 only when the user who runs `systemctl --user` starts the service. That user's
-own environment is searched (PATH, nvm, fnm, volta, asdf, nodenv, or n). The
+own environment is searched (PATH, nvm, fnm, volta, asdf, nodenv, n, or mise). The
 root PATH used by `sudo` is not. Logging in gives a real shell on the server
 host as that same non-root user.
 
@@ -236,6 +236,21 @@ normal user who should own them, run one service at a time:
 cotfea-service enable --now server
 cotfea-service enable --now client
 ```
+
+To move one installed package to the latest published release, run that
+command as the normal user, not under sudo:
+
+```sh
+cotfea-service update server
+cotfea-service update client
+```
+
+Each command updates only that package. `install.sh` checks the release
+`SHA256SUMS`. The same version is left in place and is not restarted. A
+newer local package is not downgraded. Otherwise `update` asks `sudo` to
+write `/usr` — a password prompt is expected — then reloads the user manager
+and restarts only that service. It does not enable the unit and does not
+enable linger. There is no install under `~/.local`.
 
 Then open `http://127.0.0.1:8080`
 and finish setup before adding a reverse proxy. Publishing is a separate step:

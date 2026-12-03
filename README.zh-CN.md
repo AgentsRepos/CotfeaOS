@@ -32,7 +32,7 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 
 仅 Linux amd64 / arm64。**安装不需要 Node.js。** 两个包不 `Depends: nodejs`，
 不把 Node 打进包，也不锁 22。Node.js 18 或更新版本要由之后执行
-`systemctl --user` 的那个用户自己提供（PATH、nvm、fnm、volta、asdf、nodenv 或 n）。
+`systemctl --user` 的那个用户自己提供（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。
 `sudo` 时的 root PATH 不算。Ubuntu 22.04 官方源的 Node 12.22.9 太旧，不能用来
 **启动**服务，但不会挡住安装。登录 CotfeaOS 会得到该 server 宿主机上的真实 shell，
 身份就是启动服务的那个非 root 用户。
@@ -198,6 +198,15 @@ sudo ./install.sh --local ./dist
 cotfea-service enable --now server
 cotfea-service enable --now client
 ```
+
+把已经安装的一个包更新到最新已发布 Release 时，用拥有该服务的普通用户执行，不要在命令前面加 sudo：
+
+```sh
+cotfea-service update server
+cotfea-service update client
+```
+
+每条命令只更新那一个包。`install.sh` 会校验该 Release 的 `SHA256SUMS`。版本已经相同则不重装、不重启；本机版本比已发布更新则不降级。否则 `update` 会请求 sudo 写入 `/usr`（这时可能要输入密码），然后重载用户 manager，并只重启那一个服务。它不会 enable，也不会 enable-linger。没有 `~/.local` 安装。
 
 然后打开 `http://127.0.0.1:8080`，先完成本机 setup，再加反向代理。发布是另一步：
 推送 `v*` tag，或手动运行 Release workflow。pull request 不会发布 Release。
