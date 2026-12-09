@@ -27,7 +27,7 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > 稳定 GitHub Release，不会自己打 tag 或发布。如果当时没有稳定 Release，它会明确失败
 > 并提示本地构建。CI 仍是构建、冒烟和安装脚本检查的验证入口。
 >
-> **当前软件版本是 `0.2.0`。** 相对 `0.1.0` 为破坏性变更：systemd 用户服务、安装不再依赖 Node.js、配置与数据改到启动用户的 XDG 目录、运行身份改为执行 `systemctl --user` 的非 root 用户。`API_VERSION` 仍是 `v1`。`3.1` 仍是需求基线号，不是软件版本。
+> **当前软件版本是 `0.2.1`。** 相对 `0.2.0` 为非破坏性更新：新增 mise 自动发现 Node，以及 `cotfea-service update server|client`。相对 `0.1.0` 的 `0.2.0` 破坏性变更仍见 [changelog.md](changelog.md)。`API_VERSION` 仍是 `v1`。`3.1` 仍是需求基线号，不是软件版本。
 >
 > **变更 14 / 裁决 25~27**：本期不做版本门禁（版本字段仅作架构预留）；
 > 全仓软件版本统一 `0.1.0`（`3.1` 是需求基线号）；client unit 用

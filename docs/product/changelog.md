@@ -613,6 +613,16 @@
 - 读不到 `dpkg-query` 或版本无法比较时不猜测。不把 Node 引入安装或更新。软件版本保持 `0.2.0`，`API_VERSION` 仍是 `v1`。本次不打 tag，不发布 GitHub Release。
 - 裁决 33。同步 requirements、decisions、acceptance、user-stories、delivery-plan、产品 README、根 README 双语与发版说明。
 
+## 2026-12-10 · 软件版本 0.2.1
+
+- 全仓当前软件版本从 `0.2.0` 升到 `0.2.1`。`v0.1.0` 与 `v0.2.0` 均已发布，`0.2.1` 不复用已有标签。相对 `0.2.0` 是修复与新增功能，不是破坏性变更。
+- PR #7 让 `cotfea-service` 自动发现 mise 安装的 Node：按真实二进制查找，尊重 `MISE_DATA_DIR` / `XDG_DATA_HOME` / `MISE_INSTALLS_DIR`，优先可用的 `node/latest`（>= 18），不使用 `shims/node`，`COTFEA_NODE` 仍最高优先。
+- PR #7 新增 `cotfea-service update server` 与 `cotfea-service update client`：一次只更新被点名的一个包，版本相同不重装不重启，本地版本更新不降级，更旧才在线安装并校验 `SHA256SUMS`。
+- 根 `package.json`、client / server / terminal 的 `package.json`、terminal `manifest.json`、`SERVER_VERSION` 与 `MIN_CLIENT_VERSION`、auth 测试断言、双语文 README、server 双语文 README、产品 README 以及发版说明同步为 `0.2.1`。deb 的 `Version` 仍由 `scripts/build.mjs` 从根 `package.json` 注入。
+- `API_VERSION` 仍是 `v1`，版本字段仍只返回、不做兼容门禁。账号库、默认监听地址、每用户配置与数据路径、两包独立安装均不变。
+- 本次不打 tag，不创建 GitHub Release；`v0.2.1` 待本变更合进 main 后由人工推送。
+- 裁决 26 与变更 21/22 的历史记录保留当时版本。`scripts/test-install.sh` 的 `0.1.0` / `0.2.0` 是伪造 Release 文件名与版本比较夹具，`scripts/test-resolve-node.sh` 中的版本是 `update` 逻辑夹具，均不随包版本改写。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
@@ -620,7 +630,7 @@
   CSP 粒度、终端判定命令集最终取值。
 - 是否单列 `docs/architecture/`（产品文档语言已定稿，见变更 6）。
 - 资源目标实测（arm64 板）。两包共写 `/etc/cotfea/` 已由变更 18 取消：配置和数据按启动用户分开。
-- 基线 v3.1 的 CI 验证结果。首版软件版本已定为 `0.2.0`（见上文「软件版本 0.2.0」）；打 tag 与 GitHub Release 仍未做。
+- 基线 v3.1 的 CI 验证结果。首版软件版本已定为 `0.2.0`（见上文「软件版本 0.2.0」）；标签 `v0.1.0` 与 `v0.2.0` 均已发布。
 - ~~首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库~~ **已完成**：
   `pnpm-lock.yaml` 已在仓库中，三处安装入口走 `--frozen-lockfile`。裁决 28 的
   无锁文件分支仍留在脚本里。

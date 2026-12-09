@@ -6,14 +6,13 @@ import { dirname, join } from 'node:path';
 // Single source of truth for the version FIELDS returned by `/setup/status`
 // and `/meta`. This release only returns them as an architecture reservation:
 // NO compatibility gate / rejection is performed (decision 25). Software
-// versions are unified as 0.2.0; "v3.1" is the requirements baseline number,
+// versions are unified as 0.2.1; "v3.1" is the requirements baseline number,
 // NOT a software version. API_VERSION is the API contract version (a separate
-// scheme) and stays 'v1'. 0.2.0 is a breaking bump from 0.1.0: systemd user
-// services, an installer that does not need Node, and per-user config, data,
-// and runtime identity.
-export const SERVER_VERSION = '0.2.0';
+// scheme) and stays 'v1'. 0.2.0 was a breaking bump from 0.1.0; 0.2.1 is a
+// non-breaking update adding mise Node discovery and cotfea-service update.
+export const SERVER_VERSION = '0.2.1';
 export const API_VERSION = 'v1';
-export const MIN_CLIENT_VERSION = '0.2.0';
+export const MIN_CLIENT_VERSION = '0.2.1';
 
 export const API_BASE = '/api/_core/v1';
 export const TERMINAL_WS_PATH = '/api/terminal/v1/ws';
