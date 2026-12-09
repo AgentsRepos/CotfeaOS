@@ -587,6 +587,32 @@
 - 本次只同步版本号与发版说明。不打 tag，不发布 GitHub Release。标签 `v0.2.0` 在本变更合进 main 之后由人工推送，已有的 `release.yml` 在 `v*` 标签上发布 4 个 deb、4 个 tarball 和 `SHA256SUMS`。
 - 裁决 26 的历史记录仍写当时统一到 `0.1.0`，不改写成 `0.2.0`。`scripts/test-install.sh` 里的 `0.1.0` 是伪造 Release 的文件名，不读取包版本，因此不动。
 
+## 2026-12-03 · 变更 21：启动时自己找到 mise 的 Node
+
+- `systemctl --user` 不加载交互 shell 的 PATH。mise 的 Node 在
+  `~/.local/share/mise/installs/node/<版本>/bin/node`（`latest` 链到当前版本），
+  不在 systemd 用户会话的默认 PATH 上。原先的解析器只搜 nvm、fnm、volta、asdf、
+  nodenv、n 和当前 PATH，所以 mise 用户的 `cotfea-server.service` /
+  `cotfea-client.service` 会在几十毫秒内以退出码 78 失败。
+- `packaging/resolve-node.sh` 按现有版本管理器的方式补上 mise：尊重
+  `MISE_DATA_DIR`、`XDG_DATA_HOME`，默认 `~/.local/share/mise`；安装根可用
+  `MISE_INSTALLS_DIR`。优先可用的 `installs/node/latest/bin/node`，否则在已安装
+  版本里取 >= 18 的最新一个。不调用 `mise`，也不使用 `shims/node`。
+- 顺序不变：`COTFEA_NODE` 仍优先，设了但不可用时不回退；nvm / fnm / volta /
+  asdf / nodenv / n 的默认版本仍排在 mise 之前；用户自己的安装仍优先于 PATH
+  上的系统 Node。不 source 用户的登录 shell，不改变服务运行身份。
+- 裁决 32。同步 requirements、decisions、delivery-plan、产品 README、根 README
+  双语、server README 双语、`install.sh` 说明与发版说明里的版本管理器列表。
+- 软件版本保持 `0.2.0`。`API_VERSION` 仍是 `v1`。本次不打 tag，不发布 GitHub Release。
+
+## 2026-12-03 · 变更 22：`cotfea-service update`
+
+- 增加 `cotfea-service update server` 与 `cotfea-service update client`。一条命令只更新被点名的那一个包，不再把 `curl | sudo sh` 当成唯一升级方式。
+- `install.sh --print-latest` 只打印最新稳定 GitHub Release 的 tag，不安装、不要求 root、也不读取本地 `./dist`。更新用这个 tag 和该包的 `dpkg-query` 版本比较：相同则不重装不重启；本地更新则不降级；更旧才执行 `install.sh --online <server|client>`，并校验该 Release 的 `SHA256SUMS`。
+- 安装仍写 `/usr`，没有家目录前缀。日常命令继续拒绝 root（退出码 78）。`update` 在普通用户下自己请求 sudo 跑 `install.sh`，并事先说明会要密码；没有 sudo 或 sudo 失败就停止。若 `update` 自己是 root，安装后不调用 `systemctl --user`。普通用户安装成功后只 `daemon-reload` 并 restart 那一个服务，不 enable，不 enable-linger。
+- 读不到 `dpkg-query` 或版本无法比较时不猜测。不把 Node 引入安装或更新。软件版本保持 `0.2.0`，`API_VERSION` 仍是 `v1`。本次不打 tag，不发布 GitHub Release。
+- 裁决 33。同步 requirements、decisions、acceptance、user-stories、delivery-plan、产品 README、根 README 双语与发版说明。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。

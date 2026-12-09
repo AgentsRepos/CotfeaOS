@@ -61,7 +61,14 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > XDG 目录。安装脚本不开启 linger。
 >
 > **变更 19 / 裁决 31**：安装不再依赖 Node.js，deb 不再 `Depends: nodejs`。Node >= 18
-> 仍是运行时外部依赖，由启动服务的那个用户提供（含 nvm/fnm 等路径）。
+> 仍是运行时外部依赖，由启动服务的那个用户提供（含 nvm/fnm/mise 等路径）。
+>
+> **变更 21 / 裁决 32（2026-12-03）**：`cotfea-service` 在 systemd 用户会话里自行解析 mise
+> 的 Node（`installs/node/latest` 或已安装版本里 >= 18 的最新一个），不再要求 mise
+> 用户手工设置 `COTFEA_NODE`。
+>
+> **变更 22 / 裁决 33**：`cotfea-service update server` 与 `cotfea-service update client`
+> 分别把那一个包更新到最新已发布 Release。已经是最新则不重装不重启；本地更新则不降级。
 >
 > **实现状态**：窗口与终端是**本期必须落地的实现项**，非占位、非后续迭代。
 > 详见 [requirements.md](requirements.md) §6 与 [acceptance.md](acceptance.md)
