@@ -8,59 +8,13 @@
 // addon whose ABI is bound to process.versions.modules. CI prebuilds one
 // addon per (Node major x arch) and the deb installs them under
 //   /usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node
-// so this plugin rewrites that require into a runtime, ABI-selected lazy load.
-// Missing/unsupported ABI throws an explicit error; nothing is compiled on
-// the target host.
-//
-// Arch naming: the deb / CI use Debian names (amd64/arm64) while Node's
-// process.arch reports x64/arm64. Both are probed, Debian name first. Keep
-// this list in sync with ptyArchNames() in src/terminal/ws.ts.
+// The shared esbuild plugin redirects node-pty's native loader to that path;
+// missing/unsupported ABI throws an explicit error and nothing is compiled on
+// the target host. See pty-build-plugin.mjs for the loader and arch details.
 
 import { build } from 'esbuild';
 import { copyFileSync } from 'node:fs';
-
-const PTY_ADDON_SHIM = `
-const { existsSync } = require('node:fs');
-let _native;
-function _load() {
-  if (_native) return _native;
-  const abi = process.versions.modules;
-  const archNames = process.arch === 'x64' ? ['amd64', 'x64'] : [process.arch];
-  const tried = [];
-  let addon;
-  for (const name of archNames) {
-    const candidate = '/usr/lib/cotfea-server/pty/' + abi + '-linux-' + name + '/pty.node';
-    tried.push(candidate);
-    if (existsSync(candidate)) { addon = candidate; break; }
-  }
-  if (!addon) {
-    throw new Error('[cotfea-server] no node-pty native addon for Node ABI ' + abi +
-      ' on ' + process.arch + '; tried: ' + tried.join(', ') +
-      '. This package ships prebuilt addons for Node ABI 108/115/127/147 (Node 18/20/22/26); ' +
-      'native addons are built in CI and are never compiled on the target host.');
-  }
-  _native = require(addon);
-  return _native;
-}
-module.exports = new Proxy({}, {
-  get(_target, prop) { return Reflect.get(_load(), prop); },
-  has(_target, prop) { return Reflect.has(_load(), prop); },
-});
-`;
-
-const ptyAbiPlugin = {
-  name: 'cotfea-pty-abi',
-  setup(builder) {
-    builder.onResolve({ filter: /pty\.node$/ }, (args) => ({
-      path: args.path,
-      namespace: 'cotfea-pty-native',
-    }));
-    builder.onLoad({ filter: /.*/, namespace: 'cotfea-pty-native' }, () => ({
-      contents: PTY_ADDON_SHIM,
-      loader: 'js',
-    }));
-  },
-};
+import { ptyAbiPlugin, serverBanner } from './pty-build-plugin.mjs';
 
 await build({
   entryPoints: ['src/index.ts'],
@@ -77,12 +31,7 @@ await build({
     'utf-8-validate',
   ],
   plugins: [ptyAbiPlugin],
-  banner: {
-    js: [
-      "import { createRequire as __cotfeaCreateRequire } from 'node:module';",
-      'const require = __cotfeaCreateRequire(import.meta.url);',
-    ].join('\n'),
-  },
+  banner: serverBanner,
 });
 
 // Primary artifact is dist/server.mjs (per the Phase 3 server spec). Some
