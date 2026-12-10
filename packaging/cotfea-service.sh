@@ -12,6 +12,7 @@
 #   cotfea-service run server          (systemd ExecStart only)
 #   cotfea-service update server
 #   cotfea-service update client
+#   cotfea-service update server --github-prefix gh-proxy.example
 #
 # Every start/stop/restart/status/enable/disable/run/env/update names exactly
 # one of: server, client. Omitting the name is an error. Naming both is an
@@ -32,6 +33,10 @@
 # daemon-reloads this user's manager and restarts only that service. It does
 # not enable the unit and does not enable linger. If update itself is root,
 # it runs install.sh directly and does not call systemctl --user.
+#
+# update accepts --github-prefix PREFIX or COTFEA_GITHUB_PROXY for the installer URL,
+# the release API, and release assets. It passes the prefix as an explicit
+# --github-prefix argument to install.sh, including through sudo.
 set -e
 
 SERVER_UNIT="cotfea-server.service"
@@ -40,12 +45,14 @@ SERVER_ENTRY="/usr/lib/cotfea-server/server.mjs"
 CLIENT_ENTRY="/usr/lib/cotfea-client/serve.mjs"
 INSTALLER_URL="https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh"
 install_tmp=
+proxy_prefix=${COTFEA_GITHUB_PROXY:-}
+proxy_given=0
 
 usage() {
     cat >&2 <<'EOF'
 Usage: cotfea-service <command> <server|client> [--now]
        cotfea-service daemon-reload
-       cotfea-service update <server|client>
+       cotfea-service update <server|client> [--github-prefix PREFIX]
 
 One command operates on one service. It never starts, stops, restarts,
 enables, disables, or updates both units together. Omitting the service
@@ -63,6 +70,11 @@ name is an error.
   update <server|client>          install the latest published package for
                                   that service, then reload and restart only
                                   that service. Does not enable.
+  --github-prefix PREFIX  update only: read GitHub URLs as
+                                  https://PREFIX/HOST/... (also read from
+                                  COTFEA_GITHUB_PROXY). --github-prefix=PREFIX
+                                  is also accepted. Passed to install.sh
+                                  even when sudo clears the environment.
 
 Do not prefix these commands with sudo. Root is refused for every command
 except update. update asks sudo itself when it needs to write /usr.
@@ -71,6 +83,46 @@ This script does not run loginctl enable-linger.
 update server 只更新 cotfea-server，update client 只更新 cotfea-client。
 EOF
     exit 2
+}
+
+normalize_proxy_prefix() {
+    p=$1
+    if [ -z "$p" ] && [ "$proxy_given" -eq 0 ]; then
+        proxy_prefix=
+        return 0
+    fi
+    case "$p" in
+        https://*) p=${p#https://} ;;
+        http://*)
+            echo "cotfea-service: --github-prefix must be HTTPS; pass a host or an https:// prefix, not http://" >&2
+            exit 2
+            ;;
+    esac
+    while :; do
+        case "$p" in
+            */) p=${p%/} ;;
+            *) break ;;
+        esac
+    done
+    case "$p" in
+        ''|*[!A-Za-z0-9._~:/+%=-]*)
+            echo "cotfea-service: --github-prefix must be a host or path such as gh-proxy.example (got: ${1})" >&2
+            exit 2
+            ;;
+    esac
+    proxy_prefix=$p
+}
+
+proxied_url() {
+    url=$1
+    if [ -z "$proxy_prefix" ]; then
+        printf '%s' "$url"
+        return 0
+    fi
+    case "$url" in
+        https://*) printf 'https://%s/%s' "$proxy_prefix" "${url#https://}" ;;
+        *) printf '%s' "$url" ;;
+    esac
 }
 
 refuse_root() {
@@ -384,7 +436,7 @@ resolve_installer() {
                     echo "cotfea-service: COTFEA_INSTALL_SH not found: $COTFEA_INSTALL_SH" >&2
                     exit 1
                 fi
-                printf '%s\n' "$COTFEA_INSTALL_SH"
+                installer_path=$COTFEA_INSTALL_SH
                 return 0
                 ;;
             *)
@@ -395,7 +447,7 @@ resolve_installer() {
     fi
     dir=$(script_dir)
     if [ -f "$dir/install.sh" ]; then
-        printf '%s\n' "$dir/install.sh"
+        installer_path=$dir/install.sh
         return 0
     fi
     command -v curl >/dev/null 2>&1 || {
@@ -403,10 +455,11 @@ resolve_installer() {
         exit 1
     }
     install_tmp=$(mktemp)
-    trap cleanup_installer EXIT
-    echo "cotfea-service: fetching install.sh from ${INSTALLER_URL}." >&2
+    trap cleanup_installer EXIT HUP INT TERM
+    installer_url=$(proxied_url "$INSTALLER_URL")
+    echo "cotfea-service: fetching install.sh from ${installer_url}." >&2
     echo "cotfea-service: package files are still checked with that release's SHA256SUMS." >&2
-    curl -fsSL --proto '=https' --proto-redir '=https' -o "$install_tmp" "$INSTALLER_URL" || {
+    curl -fsSL --proto '=https' --proto-redir '=https' -o "$install_tmp" "$installer_url" || {
         echo "cotfea-service: could not download install.sh" >&2
         exit 1
     }
@@ -422,30 +475,41 @@ resolve_installer() {
         echo "cotfea-service: downloaded install.sh does not verify SHA256SUMS" >&2
         exit 1
     fi
-    printf '%s\n' "$install_tmp"
+    installer_path=$install_tmp
 }
 
 run_installer() {
     selector=$1
+    proxy_arg=
+    if [ -n "$proxy_prefix" ]; then
+        proxy_arg=" --github-prefix ${proxy_prefix}"
+    fi
     printf '%s\n' "cotfea-service: updating the system install of cotfea-${selector} under /usr."
-    printf '%s\n' "cotfea-service: install.sh --online ${selector} checks that release's SHA256SUMS and installs only that package."
+    printf '%s\n' "cotfea-service: install.sh --online${proxy_arg} ${selector} checks that release's SHA256SUMS and installs only that package."
     printf '%s\n' "cotfea-service: the unit is not enabled, and linger is not enabled."
+    run_install() {
+        if [ -n "$proxy_prefix" ]; then
+            "$@" --online --github-prefix "$proxy_prefix" "$selector"
+        else
+            "$@" --online "$selector"
+        fi
+    }
     if [ "$(id -u)" -eq 0 ]; then
-        sh "$installer" --online "$selector"
+        run_install sh "$installer"
         return 0
     fi
     if ! command -v sudo >/dev/null 2>&1; then
         cat >&2 <<EOF
 cotfea-service: sudo is required to update /usr and was not found.
 cotfea-service: the install was not changed. A copy under the home directory was not created.
-cotfea-service: re-run the installer as root: sh ${installer} --online ${selector}
+cotfea-service: re-run the installer as root: sh ${installer} --online${proxy_arg} ${selector}
 EOF
         exit 1
     fi
-    printf '%s\n' "cotfea-service: requesting sudo to run install.sh --online ${selector}. A password prompt is expected when this account has no cached sudo credential."
-    if ! sudo -- sh "$installer" --online "$selector"; then
+    printf '%s\n' "cotfea-service: requesting sudo to run install.sh --online${proxy_arg} ${selector}. A password prompt is expected when this account has no cached sudo credential."
+    if ! run_install sudo -- sh "$installer"; then
         cat >&2 <<EOF
-cotfea-service: sudo install.sh --online ${selector} failed.
+cotfea-service: sudo install.sh --online${proxy_arg} ${selector} failed.
 cotfea-service: the system install was not changed. A home-directory install was not used instead.
 EOF
         exit 1
@@ -458,21 +522,37 @@ cmd_update() {
         usage
     fi
     svc=
-    for arg in "$@"; do
-        case "$arg" in
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --github-prefix)
+                [ $# -ge 2 ] || {
+                    echo "cotfea-service: --github-prefix needs a prefix (host or https:// URL)." >&2
+                    usage
+                }
+                proxy_prefix=$2
+                proxy_given=1
+                shift 2
+                ;;
+            --github-prefix=*)
+                proxy_prefix=${1#--github-prefix=}
+                proxy_given=1
+                shift
+                ;;
             server|client)
                 if [ -n "$svc" ]; then
                     echo "cotfea-service: update operates on one service only." >&2
                     usage
                 fi
-                svc=$arg
+                svc=$1
+                shift
                 ;;
             *)
-                echo "cotfea-service: unknown argument: $arg" >&2
+                echo "cotfea-service: unknown argument: $1" >&2
                 usage
                 ;;
         esac
     done
+    normalize_proxy_prefix "$proxy_prefix"
     case "$svc" in
         server) pkg=cotfea-server; unit=$SERVER_UNIT ;;
         client) pkg=cotfea-client; unit=$CLIENT_UNIT ;;
@@ -482,11 +562,19 @@ cmd_update() {
             ;;
     esac
 
-    installer=$(resolve_installer)
-    published_text=$(sh "$installer" --print-latest) || {
-        echo "cotfea-service: could not read the latest published CotfeaOS release" >&2
-        exit 1
-    }
+    resolve_installer
+    installer=$installer_path
+    if [ -n "$proxy_prefix" ]; then
+        published_text=$(sh "$installer" --print-latest --github-prefix "$proxy_prefix") || {
+            echo "cotfea-service: could not read the latest published CotfeaOS release" >&2
+            exit 1
+        }
+    else
+        published_text=$(sh "$installer" --print-latest) || {
+            echo "cotfea-service: could not read the latest published CotfeaOS release" >&2
+            exit 1
+        }
+    fi
     published=$(norm_ver "$published_text")
     case "$published_text" in
         *'

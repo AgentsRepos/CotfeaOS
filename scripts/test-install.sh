@@ -217,7 +217,7 @@ build_fake_release() {
     const names = fs.readdirSync(dir).filter((name) => name !== "release.json");
     const assets = names.map((name) => ({
       name,
-      browser_download_url: scheme + "://example.invalid/" + name,
+      browser_download_url: scheme + "://github.com/AgentsRepos/CotfeaOS/releases/download/v" + ver + "/" + name,
     }));
     fs.writeFileSync(path.join(dir, "release.json"), JSON.stringify({
       tag_name: "v" + ver,
@@ -503,6 +503,72 @@ if [ "$online_calls" -ne 4 ]; then
   fail "expected 4 HTTPS fetches (API, sums, two debs), got $online_calls" "$WORKDIR/online.txt"
 fi
 assert_https_curl "$WORKDIR/curl-online.log"
+
+# --- optional GitHub proxy prefix ---
+proxy_work=$WORKDIR/proxy-work
+mkdir -p "$proxy_work"
+: > "$WORKDIR/curl-proxy.log"
+expect_fail "proxy rewrites API and asset URLs" "root is required" "$WORKDIR/proxy.txt" \
+  env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-proxy.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --online --arch "$3" server --github-prefix https://proxy.example' sh "$proxy_work" "$INSTALL" "$HOST"
+grep -F -q 'https://proxy.example/api.github.com/repos/AgentsRepos/CotfeaOS/releases/latest' "$WORKDIR/curl-proxy.log" || fail "proxy did not rewrite the release API" "$WORKDIR/proxy.txt"
+grep -F -q 'https://proxy.example/github.com/AgentsRepos/CotfeaOS/releases/download/v0.1.0/SHA256SUMS' "$WORKDIR/curl-proxy.log" || fail "proxy did not rewrite SHA256SUMS" "$WORKDIR/proxy.txt"
+grep -F -q "https://proxy.example/github.com/AgentsRepos/CotfeaOS/releases/download/v0.1.0/cotfea-server_0.1.0_${HOST}.deb" "$WORKDIR/curl-proxy.log" || fail "proxy did not rewrite the asset URL" "$WORKDIR/proxy.txt"
+if grep -F -q 'https://https://' "$WORKDIR/curl-proxy.log"; then
+  fail "proxy prefixed an already https:// URL twice" "$WORKDIR/proxy.txt"
+fi
+if grep -F -q 'cotfea-client_' "$WORKDIR/curl-proxy.log"; then
+  fail "server proxy run fetched the client asset" "$WORKDIR/proxy.txt"
+fi
+assert_https_curl "$WORKDIR/curl-proxy.log"
+printf 'ok proxy rewrites latest-release API and release assets\n'
+
+: > "$WORKDIR/curl-proxy-env.log"
+proxy_tag=$(env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-proxy-env.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  COTFEA_GITHUB_PROXY=proxy.example \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --print-latest' sh "$proxy_work" "$INSTALL")
+[ "$proxy_tag" = "v0.1.0" ] || fail "proxy env print-latest printed [$proxy_tag]"
+grep -F -q 'https://proxy.example/api.github.com/' "$WORKDIR/curl-proxy-env.log" || fail "COTFEA_GITHUB_PROXY was ignored" "$WORKDIR/curl-proxy-env.log"
+printf 'ok COTFEA_GITHUB_PROXY rewrites --print-latest\n'
+
+: > "$WORKDIR/curl-proxy-override.log"
+override_tag=$(env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-proxy-override.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  COTFEA_GITHUB_PROXY=wrong.example \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --print-latest --github-prefix proxy.example' sh "$proxy_work" "$INSTALL")
+[ "$override_tag" = "v0.1.0" ] || fail "proxy override print-latest printed [$override_tag]"
+if grep -F -q 'wrong.example' "$WORKDIR/curl-proxy-override.log"; then
+  fail "--github-prefix did not override COTFEA_GITHUB_PROXY" "$WORKDIR/proxy.txt"
+fi
+grep -F -q 'https://proxy.example/api.github.com/' "$WORKDIR/curl-proxy-override.log" || fail "--github-prefix override did not rewrite the API" "$WORKDIR/proxy.txt"
+printf 'ok --github-prefix overrides COTFEA_GITHUB_PROXY\n'
+
+: > "$WORKDIR/curl-proxy-equals.log"
+equals_tag=$(env PATH="$curlbin:$ORIG_PATH" CURL_LOG="$WORKDIR/curl-proxy-equals.log" CURL_MODE=ok CURL_FIXTURE="$online_fix" \
+  COTFEA_GITHUB_PROXY=wrong.example \
+  /bin/sh -c 'cd "$1" && exec /bin/sh "$2" --print-latest --github-prefix=proxy.example' sh "$proxy_work" "$INSTALL")
+[ "$equals_tag" = "v0.1.0" ] || fail "proxy equals print-latest printed [$equals_tag]"
+grep -F -q 'https://proxy.example/api.github.com/' "$WORKDIR/curl-proxy-equals.log" || fail "--github-prefix= did not rewrite the API" "$WORKDIR/curl-proxy-equals.log"
+if grep -F -q 'wrong.example' "$WORKDIR/curl-proxy-equals.log"; then
+  fail "--github-prefix= did not override COTFEA_GITHUB_PROXY" "$WORKDIR/curl-proxy-equals.log"
+fi
+printf 'ok --github-prefix= rewrites URLs and overrides COTFEA_GITHUB_PROXY\n'
+
+expect_fail "reject http proxy" "must be HTTPS" "$WORKDIR/proxy-http.txt" \
+  /bin/sh "$INSTALL" --github-prefix http://proxy.example --print-latest
+expect_fail "reject empty proxy" "--github-prefix must be a host" "$WORKDIR/proxy-empty.txt" \
+  /bin/sh "$INSTALL" --github-prefix '' --print-latest
+expect_fail "reject proxy with shell syntax" "--github-prefix must be a host" "$WORKDIR/proxy-space.txt" \
+  /bin/sh "$INSTALL" --github-prefix 'bad host' --print-latest
+printf 'ok invalid proxy prefixes are refused\n'
+
+: > "$WORKDIR/curl-proxy-local.log"
+expect_fail "proxy does not affect a local install" "root is required" "$WORKDIR/proxy-local.txt" \
+  env PATH="$stub:$ORIG_PATH" DPKG_LOG="$WORKDIR/dpkg-proxy-local.log" HOST_ARCH="$HOST" \
+  /bin/sh "$INSTALL" --local "$good" --arch "$HOST" --github-prefix proxy.example
+if [ -s "$WORKDIR/curl-proxy-local.log" ]; then
+  fail "a local install contacted GitHub with --github-prefix" "$WORKDIR/proxy-local.txt"
+fi
+printf 'ok local install stays offline with --github-prefix\n'
 
 nonodebin=$WORKDIR/nonodebin
 mkdir -p "$nonodebin"

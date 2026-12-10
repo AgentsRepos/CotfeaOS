@@ -1,10 +1,11 @@
 #!/bin/sh
-# Install CotfeaOS (cotfea-server and cotfea-client).
+# Install CotfeaOS (cotfea-server and/or cotfea-client).
 # Linux amd64 and arm64. Installing does not require Node.js.
 #
 #   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
 #   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
 #   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client
+#   curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server --github-prefix gh-proxy.example
 #   sudo ./install.sh --local ./dist
 #   sudo ./install.sh --local ./dist client
 #   sudo ./install.sh ./dist amd64
@@ -22,6 +23,11 @@
 # "server" or "client" selects one package. Naming both is the same as naming
 # neither. A directory that is literally named server or client is chosen with
 # --local, so those words are not read as a directory on their own.
+#
+# --github-prefix PREFIX (or COTFEA_GITHUB_PROXY) rewrites this script's own GitHub URLs
+# from https://HOST/... to https://PREFIX/HOST/.... It applies only to online
+# reads (latest release and release assets). sudo may drop the environment, so
+# pass --github-prefix on the command line when installing through sudo.
 #
 # A local directory (./dist when that directory exists, or --local DIR) is
 # installed from the files already there. That path does not contact GitHub.
@@ -58,6 +64,8 @@ server_stage=
 client_stage=
 want_server=0
 want_client=0
+proxy_prefix=${COTFEA_GITHUB_PROXY:-}
+proxy_given=0
 
 die() {
   printf 'CotfeaOS install: %s\n' "$1" >&2
@@ -66,6 +74,45 @@ die() {
 
 need() {
   command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+# The prefix is a host (optionally with a path), with or without https://.
+# Reject shell and URL syntax that would change how the rewritten URL is read.
+normalize_proxy_prefix() {
+  p=$1
+  if [ -z "$p" ] && [ "$proxy_given" -eq 0 ]; then
+    proxy_prefix=
+    return 0
+  fi
+  case "$p" in
+    https://*) p=${p#https://} ;;
+    http://*) die "--github-prefix must be HTTPS; pass a host or an https:// prefix, not http://"
+  esac
+  while :; do
+    case "$p" in
+      */) p=${p%/} ;;
+      *) break ;;
+    esac
+  done
+  case "$p" in
+    ''|*[!A-Za-z0-9._~:/+%=-]*)
+      die "--github-prefix must be a host or path such as gh-proxy.example (got: ${1})"
+      ;;
+  esac
+  proxy_prefix=$p
+}
+
+# https://HOST/... -> https://PREFIX/HOST/...; leave other URLs untouched.
+proxied_url() {
+  url=$1
+  if [ -z "$proxy_prefix" ]; then
+    printf '%s' "$url"
+    return 0
+  fi
+  case "$url" in
+    https://*) printf 'https://%s/%s' "$proxy_prefix" "${url#https://}" ;;
+    *) printf '%s' "$url" ;;
+  esac
 }
 
 cleanup() {
@@ -81,6 +128,7 @@ Usage:
   curl -fsSL ${INSTALL_URL} | sudo sh
   curl -fsSL ${INSTALL_URL} | sudo sh -s -- server
   curl -fsSL ${INSTALL_URL} | sudo sh -s -- client
+  curl -fsSL ${INSTALL_URL} | sudo sh -s -- server --github-prefix gh-proxy.example
   sudo ./install.sh --local [DIR] [ARCH] [server|client]
   sudo ./install.sh [DIR] [ARCH] [server|client]
   ./install.sh --download [--arch ARCH] [server|client]
@@ -109,6 +157,13 @@ later, in the home of the user who starts the service.
                   read a local directory.
   --download      save SHA256SUMS and this architecture's packages here
   --arch ARCH     amd64 or arm64 (default: this machine)
+  --github-prefix PREFIX  read this script's GitHub URLs as https://PREFIX/HOST/...
+                  --github-prefix=PREFIX works too. For example --github-prefix
+                  gh-proxy.example or --github-prefix https://gh-proxy.example.
+                  Also read from
+                  COTFEA_GITHUB_PROXY when --github-prefix is absent. sudo may drop
+                  that variable, so pass --github-prefix when using sudo. No effect
+                  on --local, which does not contact GitHub.
   server          only cotfea-server (also --server)
   client          only cotfea-client (also --client)
 
@@ -168,17 +223,21 @@ component_phrase() {
 
 rerun_hint() {
   sel=
+  proxy_arg=
   if [ "$want_server" -eq 1 ] && [ "$want_client" -eq 0 ]; then
     sel=' server'
   elif [ "$want_client" -eq 1 ] && [ "$want_server" -eq 0 ]; then
     sel=' client'
   fi
+  if [ -n "$proxy_prefix" ]; then
+    proxy_arg=" --github-prefix ${proxy_prefix}"
+  fi
   if [ "$explicit_local" -eq 1 ] || [ "$implicit_local" -eq 1 ]; then
     printf '  sudo ./install.sh --local %s%s\n' "${local_dir:-./dist}" "$sel"
   elif [ -n "$sel" ]; then
-    printf '  curl -fsSL %s | sudo sh -s --%s\n' "$INSTALL_URL" "$sel"
+    printf '  curl -fsSL %s | sudo sh -s --%s%s\n' "$INSTALL_URL" "$sel" "$proxy_arg"
   else
-    printf '  curl -fsSL %s | sudo sh\n' "$INSTALL_URL"
+    printf '  curl -fsSL %s | sudo sh%s\n' "$INSTALL_URL" "$proxy_arg"
   fi
 }
 
@@ -251,6 +310,10 @@ print_selector_hint() {
    ./install.sh --download server
    sudo ./install.sh --local ${local_dir:-./dist} client
 EOF
+  if [ -n "$proxy_prefix" ]; then
+    printf " With this run's GitHub proxy: curl -fsSL %s | sudo sh -s -- server --github-prefix %s\n" \
+      "$INSTALL_URL" "$proxy_prefix"
+  fi
 }
 
 print_next() {
@@ -534,7 +597,12 @@ accept_version() {
 }
 
 die_no_release() {
-  die "AgentsRepos/CotfeaOS has no published GitHub Release yet (the latest-release API returned HTTP ${1}).
+  api_url=$(proxied_url "$API")
+  proxy_arg=
+  if [ -n "$proxy_prefix" ]; then
+    proxy_arg=" --github-prefix ${proxy_prefix}"
+  fi
+  die "AgentsRepos/CotfeaOS has no published GitHub Release yet (the latest-release API returned HTTP ${1} from ${api_url}).
 Drafts and prereleases are not used. This installer does not create a tag or a GitHub Release.
 尚无 GitHub Release。请本地构建后安装，或等待 v* 标签发布。
 
@@ -543,28 +611,29 @@ Build the packages and install that directory without contacting GitHub:
   sudo ./install.sh --local ./dist
 
 After a v* tag is pushed, or the Release workflow is run, this works:
-  curl -fsSL ${INSTALL_URL} | sudo sh"
+  curl -fsSL ${INSTALL_URL} | sudo sh${proxy_arg}"
 }
 
 fetch_latest() {
   need curl
   need awk
   body=$tmp/release.json
-  code=$(http_get "$body" "$API" api)
+  api_url=$(proxied_url "$API")
+  code=$(http_get "$body" "$api_url" api)
   case "$code" in
     200) ;;
     404) die_no_release 404 ;;
     000)
-      die "could not reach ${API} over HTTPS. Check DNS and that outbound HTTPS is allowed."
+      die "could not reach ${api_url} over HTTPS. Check DNS and that outbound HTTPS is allowed."
       ;;
     403|429)
       if grep -qi 'rate limit' "$body" 2>/dev/null; then
-        die "GitHub API rate limit reached while reading ${API}. Wait and retry, or install a local directory: sudo ./install.sh --local ./dist"
+        die "GitHub API rate limit reached while reading ${api_url}. Wait and retry, or install a local directory: sudo ./install.sh --local ./dist"
       fi
-      die "GitHub API returned HTTP ${code} for ${API}. See https://github.com/${REPO}/releases"
+      die "GitHub API returned HTTP ${code} for ${api_url}. See https://github.com/${REPO}/releases"
       ;;
     *)
-      die "GitHub API returned HTTP ${code} for ${API}. See https://github.com/${REPO}/releases"
+      die "GitHub API returned HTTP ${code} for ${api_url}. See https://github.com/${REPO}/releases"
       ;;
   esac
   tag=$(read_tag "$body") || die "GitHub returned HTTP 200 but no usable release tag. See https://github.com/${REPO}/releases"
@@ -632,7 +701,8 @@ asset_url() {
   name=$1
   url=$(read_asset_url "$tmp/release.json" "$name") || die "latest release ${tag} has no asset named ${name}"
   require_https_url "$url" || die "refusing non-HTTPS download URL for ${name}"
-  printf '%s\n' "$url"
+  proxied_url "$url"
+  printf '\n'
 }
 
 download_url() {
@@ -1197,6 +1267,17 @@ parse_args() {
         arch=${1#--arch=}
         shift
         ;;
+      --github-prefix)
+        [ $# -ge 2 ] || die "--github-prefix needs a prefix (host or https:// URL)"
+        proxy_prefix=$2
+        proxy_given=1
+        shift 2
+        ;;
+      --github-prefix=*)
+        proxy_prefix=${1#--github-prefix=}
+        proxy_given=1
+        shift
+        ;;
       --)
         shift
         break
@@ -1214,6 +1295,7 @@ parse_args() {
     take_positional "$1"
     shift
   done
+  normalize_proxy_prefix "$proxy_prefix"
   if [ "$print_latest_only" -eq 1 ]; then
     if [ "$explicit_local" -eq 1 ] || [ "$download_only" -eq 1 ] || [ "$force_online" -eq 1 ] || [ -n "$arch" ] || [ "$want_server" -eq 1 ] || [ "$want_client" -eq 1 ]; then
       die "--print-latest prints the latest GitHub Release tag and takes no other arguments"
