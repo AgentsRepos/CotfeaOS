@@ -135,11 +135,11 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
 - 两包**不** `Depends: nodejs`，**不 vendor Node、不锁 22**；安装不需要 Node。启动脚本在该用户环境里解析 Node >= 18（含 nvm、fnm、mise 等），不硬编码 Node 路径，也不用 root 的 PATH。mise 用数据目录里的真实二进制（默认 `~/.local/share/mise/installs/node`），不用 shim。
 - **node-pty 不基于 N-API**（架构侧核实：仍用 NAN、官方要求本地编译、社区以
   `node-gyp rebuild` 解决二进制不兼容）⇒ 不可假定跨 Node 大版本 ABI 稳定。
-- **编译矩阵**：`Node 18/20/22 × amd64/arm64` = 6 份 `.node`，按 `node-gyp-build` 约定
+- **编译矩阵**：`Node 18/20/22/26 × amd64/arm64` = 8 份 `.node`，按 `node-gyp-build` 约定
   置 `/usr/lib/cotfea-server/pty/<node_abi>-linux-<arch>/pty.node`，运行时按
-  `process.versions.modules` 选目录加载 → **每 arch 仍只需 1 个 `.deb`**（内含 3 个 ABI
+  `process.versions.modules` 选目录加载 → **每 arch 仍只需 1 个 `.deb`**（内含 4 个 ABI
   变体），release 保持「两包 × 两架构」4 个 artifact。覆盖外 Node 版本终端明确报错、
-  **不在目标机编译**。
+  **不在目标机编译**。Node 26 / ABI 147 在裁决 23 的矩阵上扩展，amd64 / arm64 各加一份，合计 8 份；历史裁决记录保持原样。
 - **已知限制（如实标注）**：Debian 12 官方源 Node 18.19.0 满足；Ubuntu 22.04 官方源
   仅 12.22.9 不满足 → 需 NodeSource 或改用 Ubuntu 24.04。属运行时前提依赖，
   不计入「0 改配置」，README / `install.sh` 显式列出。
@@ -152,7 +152,7 @@ window{defaultWidth,defaultHeight,defaultX,defaultY,maximizable,minimizable,sing
   - **构建脚本白名单（裁决 29）**：根 `package.json` 声明 `pnpm.onlyBuiltDependencies:
     ["esbuild"]`。pnpm 10 默认拦截依赖 `postinstall`（警告级），只放行 Vite /
     server 打包所需的 esbuild；**不放行 node-pty** —— 其 `.node` 由 CI 独立预编译
-    6 份、经 `apps/server/build.mjs` 的 ABI 惰性加载 shim 使用，workspace 安装期
+    8 份、经 `apps/server/build.mjs` 的 ABI 惰性加载 shim 使用，workspace 安装期
     无需编译，误放行反而会在缺编译工具链的 job 触发 node-gyp 失败。
   目录树 → `dpkg-deb --build` 出 2 个 `.deb` → 各出 `tar.gz` → `sha256sum` 生成 `SHA256SUMS`。
 - **`cotfea-service` 一个命令管两个服务**：`start|stop|restart|status|enable|disable|run|env|update` 必须带且只带 `server` 或 `client`；`enable`/`disable` 可加 `--now`，仍只动那一个；`daemon-reload` 不带服务名。除 `update` 外全部走 `systemctl --user`，拒绝 root，不 enable-linger。`update` 只更新被点名的那一个包，成功后只重载并 restart 那一个服务，不 enable。`run` 由 `ExecStart` 前台调用。
@@ -244,7 +244,7 @@ CotfeaOS/
 ⑪ 升级 deb 后该用户的账号库 / 登录态保留，purge 不删除 `~/.config/cotfea` 与 `~/.local/state/cotfea`。
 
 **CI 验证入口**：`ci.yml` 在 amd64 / arm64 runner 装 `build-essential python3`，
-按 Node 18/20/22 各编译 `.node` 并做加载冒烟，校验产物路径与
+按 Node 18/20/22/26 各编译 `.node` 并做加载冒烟，校验产物路径与
 `process.versions.modules` 一致；容器内 `dpkg -i` + 启动 + `curl` / WS 冒烟，
 失败即阻断 release。同一 workflow 的 `static-and-build` 还会跑 `scripts/test-install.sh`
 （不安装、不发布）。
@@ -259,7 +259,7 @@ CotfeaOS/
 | 长期 token 无过期 | 泄露即长期有效直至登出 / 删账号 | 存指纹、反代启用 TLS（建议）、README 按长期凭据警示 |
 | setup 期 Origin 抢跑登记 | 恶意 Origin 抢先建管理员 | 先本机 setup 再对外反代（裁决 21）；二次确认列后续增强 |
 | 断网无 TCP FIN 时 PTY 残留 | WS close 不触发 | WS ping/pong 探活（裁决 22） |
-| `node-pty` 非 N-API | ABI 随 Node 大版本碎裂 | 6 份 `.node` 编译矩阵（裁决 23） |
+| `node-pty` 非 N-API | ABI 随 Node 大版本碎裂 | 8 份 `.node` 编译矩阵（裁决 23） |
 | Ubuntu 22.04 官方源 Node 12 | 不满足 `>= 18` | NodeSource 或 Ubuntu 24.04，属运行时前提依赖、如实标注 |
 | 双包版本错配 | client vX 连 server vY | **裁决 25**：本期只在 `/meta` / `/setup/status` 返回 `apiVersion` + `minClientVersion` 作架构预留，不做门禁判定；版本门禁与兼容跨度列后续迭代 |
 | 本机无法实跑 | `0xC0000005` / `AccessViolationException` | 只落盘；Linux 步骤写全，CI 为实际验证入口 |

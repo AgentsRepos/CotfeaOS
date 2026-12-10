@@ -6,7 +6,7 @@ version: '3'
 
 vars:
   ARCH: '{{.ARCH | default "amd64"}}'
-  ABIS: '18,20,22'
+  ABIS: '18,20,22,26'
 
 tasks:
   default:
@@ -52,7 +52,7 @@ tasks:
       - pnpm -r build
 
   build:deb:
-    desc: 为 ARCH 产出 2 个 .deb + 2 个 .tar.gz + SHA256SUMS（每 arch 1 个 server deb 含 3 个 ABI 变体）
+    desc: 为 ARCH 产出 2 个 .deb + 2 个 .tar.gz + SHA256SUMS（每 arch 1 个 server deb 含 4 个 ABI 变体）
     deps: [build]
     cmds:
       - node scripts/build.mjs --arch {{.ARCH}} --node-abis {{.ABIS}} --skip-install --skip-build
@@ -63,12 +63,12 @@ tasks:
       - task: build:deb
 
   pty:check:
-    desc: 检查 6 份预编译 node-pty .node 是否齐备（由 CI 编译，目标机不编译）
+    desc: 检查 8 份预编译 node-pty .node 是否齐备（由 CI 编译，目标机不编译）
     cmds:
       - |
         set -eu
         for arch in amd64 arm64; do
-          for abi in 108 115 127; do
+          for abi in 108 115 127 147; do
             f="build/pty/${abi}-linux-${arch}/pty.node"
             if [ ! -s "$f" ]; then
               echo "缺 $f —— 请先从 CI 下载对应架构 / ABI 的预编译产物" >&2
@@ -76,7 +76,7 @@ tasks:
             fi
           done
         done
-        echo '6 份 .node 齐备（Node 18/20/22 × amd64/arm64）'
+        echo '8 份 .node 齐备（Node 18/20/22/26 × amd64/arm64）'
 
   verify:
     desc: 打包契约静态校验（control / postinst / unit / helper / conffile）

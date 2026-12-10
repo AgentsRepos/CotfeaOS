@@ -163,8 +163,8 @@ command audit logs, idle-timeout reaping and a concurrent PTY limit.
 ## node-pty ABI layout
 
 `node-pty` is **not** based on N-API; its addon is bound to
-`process.versions.modules`. CI prebuilds addons for Node 18/20/22 ×
-amd64/arm64 (ABI 108/115/127) and the deb installs them at:
+`process.versions.modules`. CI prebuilds addons for Node 18/20/22/26 ×
+amd64/arm64 (ABI 108/115/127/147) and the deb installs them at:
 
 ```
 /usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node

@@ -17,7 +17,7 @@ import type { ApiApp } from '../http.js';
 // under /usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node. addons are
 // prebuilt in CI; nothing is ever compiled on the target host.
 const PTY_ADDON_ROOT = '/usr/lib/cotfea-server/pty';
-const SUPPORTED_ABIS: ReadonlySet<string> = new Set(['108', '115', '127']); // Node 18 / 20 / 22
+const SUPPORTED_ABIS: ReadonlySet<string> = new Set(['108', '115', '127', '147']); // Node 18 / 20 / 22 / 26
 const require = createRequire(import.meta.url);
 
 /**
@@ -48,7 +48,7 @@ export function resolvePtyAddon(): string {
   if (!SUPPORTED_ABIS.has(abi)) {
     throw new PtyAbiError(
       `Unsupported Node ABI ${abi} (process.versions.modules). This build ships ` +
-        `node-pty addons for ABI 108/115/127 (Node 18/20/22) only; addons are ` +
+        `node-pty addons for ABI 108/115/127/147 (Node 18/20/22/26) only; addons are ` +
         `prebuilt in CI and are never compiled on the target host.`,
     );
   }

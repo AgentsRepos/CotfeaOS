@@ -36,7 +36,7 @@ function _load() {
   if (!addon) {
     throw new Error('[cotfea-server] no node-pty native addon for Node ABI ' + abi +
       ' on ' + process.arch + '; tried: ' + tried.join(', ') +
-      '. This package ships prebuilt addons for Node ABI 108/115/127 (Node 18/20/22); ' +
+      '. This package ships prebuilt addons for Node ABI 108/115/127/147 (Node 18/20/22/26); ' +
       'native addons are built in CI and are never compiled on the target host.');
   }
   _native = require(addon);

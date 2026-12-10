@@ -151,7 +151,7 @@ PTY 上限。
 ## node-pty ABI 布局
 
 `node-pty` **不基于 N-API**，其原生模块与 `process.versions.modules` 绑定。
-CI 按 Node 18/20/22 × amd64/arm64（ABI 108/115/127）预编译 `.node`，deb
+CI 按 Node 18/20/22/26 × amd64/arm64（ABI 108/115/127/147）预编译 `.node`，deb
 安装到：
 
 ```
