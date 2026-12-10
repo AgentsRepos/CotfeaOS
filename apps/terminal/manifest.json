@@ -4,7 +4,7 @@
     "en": "Terminal",
     "zh-CN": "终端"
   },
-  "version": "0.2.4",
+  "version": "0.2.5",
   "icon": "terminal",
   "entry": "/apps/terminal/index.js",
   "route": "/apps/terminal",
