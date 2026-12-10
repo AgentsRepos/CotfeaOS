@@ -3,7 +3,7 @@ name: ci
 # 本机（Windows 开发环境）无法启动外部进程，构建 / 测试不能实跑；
 # 本 workflow 是唯一的实际验证入口，任一失败即阻断 release。
 # 方案 A：Node 为外部环境（>= 18），不 vendor、不锁 22；
-# node-pty 非 N-API（NAN），按 Node 18/20/22 × amd64/arm64 编译 6 份 .node。
+# node-pty 非 N-API（NAN），按 Node 18/20/22/26 × amd64/arm64 编译 8 份 .node。
 on:
   push:
   pull_request:
@@ -137,7 +137,7 @@ jobs:
           echo '打包契约静态门禁通过'
 
   # ---------------------------------------------------------------------------
-  # 2) 原生模块编译矩阵：Node 18/20/22 × amd64/arm64 = 6 份 .node
+  # 2) 原生模块编译矩阵：Node 18/20/22/26 × amd64/arm64 = 8 份 .node
   #    每份产物按 node-gyp-build 约定落到 <abi>-linux-<arch>/pty.node
   # ---------------------------------------------------------------------------
   pty:
@@ -146,7 +146,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        node: [18, 20, 22]
+        node: [18, 20, 22, 26]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -172,7 +172,7 @@ jobs:
           ARCH="${{ matrix.arch }}"
           ABI="$(node -p 'process.versions.modules')"
           case "$NODE_MAJOR" in
-            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;;
+            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;; 26) EXPECTED=147 ;;
             *) echo "未覆盖的 Node 大版本: $NODE_MAJOR"; exit 1 ;;
           esac
           [ "$ABI" = "$EXPECTED" ] || { echo "process.versions.modules=$ABI != 预期 $EXPECTED"; exit 1; }
@@ -296,12 +296,12 @@ jobs:
           path: build/pty
           merge-multiple: true
 
-      - name: 校验本架构 3 个 ABI 变体齐全（全矩阵共 6 份）
+      - name: 校验本架构 4 个 ABI 变体齐全（全矩阵共 8 份）
         run: |
           set -euo pipefail
-          for abi in 108 115 127; do
+          for abi in 108 115 127 147; do
             f="build/pty/${abi}-linux-${{ matrix.arch }}/pty.node"
-            test -s "$f" || { echo "缺 $f（CI 必须编译 18/20/22 三份）"; exit 1; }
+            test -s "$f" || { echo "缺 $f（CI 必须编译 18/20/22/26 四份）"; exit 1; }
           done
           find build/pty -name pty.node -printf '%p %s bytes\n'
 
@@ -309,7 +309,7 @@ jobs:
         run: |
           corepack enable
           pnpm -v
-          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22
+          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22,26
 
       - name: SHA256SUMS 校验
         run: |
@@ -338,8 +338,8 @@ jobs:
           if grep -qE 'etc/cotfea|var/lib/cotfea|lib/systemd/system/cotfea-server' "$RUNNER_TEMP/server.list"; then
             echo 'server 仍包含系统账号布局'; exit 1
           fi
-          # 每 arch 1 个 server deb 内含 3 个 ABI 变体
-          for abi in 108 115 127; do
+          # 每 arch 1 个 server deb 内含 4 个 ABI 变体
+          for abi in 108 115 127 147; do
             grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list" \
               || { echo "server 缺 ABI $abi 变体"; exit 1; }
           done
@@ -401,7 +401,7 @@ jobs:
           if getent passwd cotfea >/dev/null 2>&1; then
             echo '安装创建了 cotfea 系统账号'; exit 1
           fi
-          for abi in 108 115 127; do
+          for abi in 108 115 127 147; do
             test -f "/usr/lib/cotfea-server/pty/${abi}-linux-${ARCH}/pty.node"
           done
           set +e

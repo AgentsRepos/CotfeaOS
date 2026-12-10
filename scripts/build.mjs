@@ -2,24 +2,24 @@
 /**
  * scripts/build.mjs —— 为「单个架构」构建两个 CotfeaOS .deb 安装包。
  *
- *   node scripts/build.mjs --arch amd64 [--version 0.2.1] [--node-abis 18,20,22]
+ *   node scripts/build.mjs --arch amd64 [--version 0.2.1] [--node-abis 18,20,22,26]
  *
  * 流程（基线 v3.1 / delivery-plan.md §3.8）：
  *   pnpm install（有 pnpm-lock.yaml → --frozen-lockfile；骨架期无锁文件 → --no-frozen-lockfile 生成）
  *   pnpm -r build                      （apps/server、apps/client、apps/terminal 三工程）
- *   汇入预编译的 node-pty .node        （本架构 3 个 ABI 变体；amd64+arm64 矩阵共 6 份）
+ *   汇入预编译的 node-pty .node        （本架构 4 个 ABI 变体；amd64+arm64 矩阵共 8 份）
  *   组装 packaging/{server,client}/build 目录树
  *   dpkg-deb --build                   → 2 个 .deb
  *   tar -czf                          → 2 个 .tar.gz
  *   sha256sum                         → SHA256SUMS
  *
  * 关于 node-pty（裁决 23）：它不基于 N-API（仍用 NAN），ABI 随 Node 大版本变化。
- * CI 按 Node 18/20/22 × amd64/arm64 各编译一份，落到
+ * CI 按 Node 18/20/22/26 × amd64/arm64 各编译一份，落到
  *   build/pty/<node_abi>-linux-<arch>/pty.node
- * 本脚本只做「拷贝」，把本架构的 3 份放进
+ * 本脚本只做「拷贝」，把本架构的 4 份放进
  *   /usr/lib/cotfea-server/pty/<node_abi>-linux-<arch>/pty.node
  * 运行时由 server 按 process.versions.modules 选目录加载。
- * ⇒ 每 arch 仍只需 1 个 server .deb（内含 3 个 ABI 变体），
+ * ⇒ 每 arch 仍只需 1 个 server .deb（内含 4 个 ABI 变体），
  *   release 保持「两包 × 两架构」= 4 个 .deb artifact；目标机绝不现场编译。
  *
  * 本机（Windows 开发环境）无法启动外部进程，本脚本只落盘、不实跑；
@@ -34,7 +34,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // process.versions.modules 的官方值（Node 大版本 -> ABI）。CI 编译时用
 // `node -p process.versions.modules` 生成目录名，并校验与本表一致。
-const NODE_ABI = Object.freeze({ 18: 108, 20: 115, 22: 127 });
+const NODE_ABI = Object.freeze({ 18: 108, 20: 115, 22: 127, 26: 147 });
 const ARCHES = Object.freeze(['amd64', 'arm64']);
 
 // 主产物为 apps/server/dist/server.mjs（esbuild 单文件 ESM bundle）；
@@ -62,7 +62,7 @@ const USAGE = `用法: node scripts/build.mjs --arch <amd64|arm64> [选项]
 可选:
   --version <semver>          包版本，默认读根 package.json 的 version
                               （release 时可由 COTFEA_VERSION 环境变量注入）
-  --node-abis <list>          逗号分隔的 Node 大版本，默认 18,20,22
+  --node-abis <list>          逗号分隔的 Node 大版本，默认 18,20,22,26
   --pty-dir <dir>             预编译 .node 根目录，默认 <repo>/build/pty
                               预期布局 <dir>/<abi>-linux-<arch>/pty.node
   --out <dir>                 产物输出目录，默认 <repo>/dist
@@ -146,7 +146,7 @@ function resolveConfig() {
   }
   if (!/^[0-9][A-Za-z0-9.+~-]*$/.test(cfg.version)) fail(`版本号不合法: ${cfg.version}`);
 
-  const raw = cfg.nodeAbisRaw || '18,20,22';
+  const raw = cfg.nodeAbisRaw || '18,20,22,26';
   cfg.abis = raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
   if (cfg.abis.length === 0 || cfg.abis.some((m) => !(m in NODE_ABI))) {
     fail(`--node-abis 只支持 ${Object.keys(NODE_ABI).join(',')}，收到 '${raw}'`);
@@ -248,7 +248,7 @@ function assembleServer() {
   fs.copyFileSync(pickServerBundle(), bundleDst);
   fs.chmodSync(bundleDst, 0o644);
 
-  // 本架构的 3 个 ABI 变体（全矩阵 2 arch × 3 = 6 份由 CI 编译）。
+  // 本架构的 4 个 ABI 变体（全矩阵 2 arch × 4 = 8 份由 CI 编译）。
   for (const major of cfg.abis) {
     const abi = NODE_ABI[major];
     const dirName = `${abi}-linux-${cfg.arch}`;
@@ -374,7 +374,7 @@ function main() {
   log(`完成：${artifacts.length} 个产物 + SHA256SUMS 位于 ${rel(cfg.outDir)}`);
   for (const f of artifacts) log(`  ${path.basename(f)}`);
   log(`本架构产出 1 个 server .deb（内含 ${cfg.abis.length} 个 ABI 变体）；`);
-  log(`release 矩阵 amd64+arm64 共覆盖 2×${cfg.abis.length}=6 份 .node、4 个 .deb artifact。`);
+  log(`release 矩阵 amd64+arm64 共覆盖 2×${cfg.abis.length} 份 .node、4 个 .deb artifact。`);
 }
 
 main();

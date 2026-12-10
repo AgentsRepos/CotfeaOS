@@ -20,14 +20,14 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  # Node 18/20/22 × amd64/arm64 = 6 份 .node（node-pty 非 N-API，ABI 随 Node 大版本变化）
+  # Node 18/20/22/26 × amd64/arm64 = 8 份 .node（node-pty 非 N-API，ABI 随 Node 大版本变化）
   pty:
     name: node-pty ABI ${{ matrix.node }} / ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        node: [18, 20, 22]
+        node: [18, 20, 22, 26]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -53,7 +53,7 @@ jobs:
           ARCH="${{ matrix.arch }}"
           ABI="$(node -p 'process.versions.modules')"
           case "$NODE_MAJOR" in
-            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;;
+            18) EXPECTED=108 ;; 20) EXPECTED=115 ;; 22) EXPECTED=127 ;; 26) EXPECTED=147 ;;
             *) echo "未覆盖的 Node 大版本: $NODE_MAJOR"; exit 1 ;;
           esac
           [ "$ABI" = "$EXPECTED" ] || { echo "process.versions.modules=$ABI != 预期 $EXPECTED"; exit 1; }
@@ -165,10 +165,10 @@ jobs:
           path: build/pty
           merge-multiple: true
 
-      - name: 校验本架构 3 个 ABI 变体齐全
+      - name: 校验本架构 4 个 ABI 变体齐全
         run: |
           set -euo pipefail
-          for abi in 108 115 127; do
+          for abi in 108 115 127 147; do
             test -s "build/pty/${abi}-linux-${{ matrix.arch }}/pty.node" || { echo "缺 ABI $abi 变体"; exit 1; }
           done
 
@@ -176,9 +176,9 @@ jobs:
         run: |
           corepack enable
           pnpm -v
-          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22
+          node scripts/build.mjs --arch ${{ matrix.arch }} --node-abis 18,20,22,26
 
-      - name: 产物自校验（SHA256SUMS / Depends / 布局 / 3 个 ABI 变体）
+      - name: 产物自校验（SHA256SUMS / Depends / 布局 / 4 个 ABI 变体）
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS)
@@ -190,7 +190,7 @@ jobs:
           # grep -q 配合 pipefail 会把 dpkg-deb 的 SIGPIPE（exit 2）当成失败。
           dpkg-deb -c "$S" > "$RUNNER_TEMP/server.list"
           dpkg-deb -c "$C" > "$RUNNER_TEMP/client.list"
-          for abi in 108 115 127; do
+          for abi in 108 115 127 147; do
             grep -q "./usr/lib/cotfea-server/pty/${abi}-linux-${{ matrix.arch }}/pty.node" "$RUNNER_TEMP/server.list"
           done
           grep -q './usr/lib/systemd/user/cotfea-server.service' "$RUNNER_TEMP/server.list"
@@ -204,7 +204,7 @@ jobs:
           fi
           grep -q './usr/lib/cotfea-client/cotfea-service' "$RUNNER_TEMP/client.list"
           grep -q './usr/lib/cotfea-client/serve.mjs' "$RUNNER_TEMP/client.list"
-          echo "本架构产物自校验通过（1 个 server deb 内含 3 个 ABI 变体）"
+          echo "本架构产物自校验通过（1 个 server deb 内含 4 个 ABI 变体）"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -277,7 +277,7 @@ jobs:
 
           ## node-pty ABI
 
-          每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22 三份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。
+          每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22/26 四份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。
 
           ## 在线安装
 

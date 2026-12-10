@@ -16,7 +16,7 @@ Description: CotfeaOS server - Node API and terminal PTY/WS backend
  and $XDG_STATE_HOME/cotfea (default ~/.local/state/cotfea). There is no
  shared system account and no User= in the unit.
  .
- It ships prebuilt node-pty binaries for Node 18, 20 and 22 under
+ It ships prebuilt node-pty binaries for Node 18, 20, 22 and 26 under
  /usr/lib/cotfea-server/pty/<node_abi>-linux-<arch>/pty.node; the matching
  variant is chosen at runtime via process.versions.modules, so nothing is
  compiled on the target machine.
