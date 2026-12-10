@@ -6,7 +6,7 @@
 
 ## 2026-11-27 · 初始需求（v1）
 
-- 基于 Linux 的 Web 桌面 / NAS 管理开源项目，类 fnOS，从最简功能框架起步。
+- 基于 Linux 的开源 Web 桌面项目，从最简功能框架起步。
 - 项目默认英文 README，同时中文 README，参照 `AgentsRepos/mingle-cli` 形式。
 - monorepo，组件以子 repo 形式存在，子组件各自 README 与源码工程。
 - 框架只含：首次登录强制设置用户名和密码、用户登录（用户名 + 密码）；

@@ -2,9 +2,9 @@
 
 English · [简体中文](README.zh-CN.md)
 
-CotfeaOS is an open-source Web Desktop / NAS management framework for Linux, in
-the spirit of fnOS. It is designed to be installed on a self-hosted home server
-and administered entirely from a browser.
+CotfeaOS is an open-source Web desktop for Linux. It is designed to be
+installed on a self-hosted home server and administered entirely from a
+browser.
 
 > **Status: baseline v3.1 — signed off (2026-11-27), with change 12 (window scope
 > correction).** The requirement baseline is frozen. **Phase 3 implementation is
@@ -260,5 +260,3 @@ from a pull request.
 ## License
 
 MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-CotfeaOS is not affiliated with or endorsed by fnOS / 飞牛.

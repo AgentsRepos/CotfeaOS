@@ -8,5 +8,3 @@ third-party dependencies and their respective licenses in its package.json.
 The .deb packages ship those dependencies' runtime artifacts; upstream license
 texts are preserved by the build (scripts/build.mjs) in each package's
 /usr/share/doc directory.
-
-This project is not affiliated with or endorsed by fnOS / 飞牛.

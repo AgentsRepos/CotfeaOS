@@ -6,7 +6,7 @@ Section: web
 Priority: optional
 Homepage: https://github.com/AgentsRepos/CotfeaOS
 Description: CotfeaOS server - Node API and terminal PTY/WS backend
- CotfeaOS is an open-source Web Desktop / NAS management framework for Linux.
+ CotfeaOS is an open-source Web desktop for Linux.
  This package provides the Node.js API service (serving only /api/*), the
  terminal PTY/WebSocket backend, the cotfea-service helper and a systemd
  user unit (/usr/lib/systemd/user/cotfea-server.service).
