@@ -100,16 +100,16 @@ test('uninitialized window exposes exactly 3 public endpoints', async () => {
       ok: true,
       data: {
         initialized: false,
-        serverVersion: '0.2.3',
+        serverVersion: '0.2.4',
         apiVersion: 'v1',
-        minClientVersion: '0.2.3',
+        minClientVersion: '0.2.4',
       },
     });
 
     res = await inject(app, { method: 'GET', url: `${BASE}/meta` });
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().data.apiVersion, 'v1');
-    assert.equal(res.json().data.minClientVersion, '0.2.3');
+    assert.equal(res.json().data.minClientVersion, '0.2.4');
     assert.equal(res.json().data.terminal.auth, 'first-frame');
     assert.ok(!res.json().data.terminal.wsPath.includes('?'));
 

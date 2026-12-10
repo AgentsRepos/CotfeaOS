@@ -1,6 +1,6 @@
 {
   "name": "@cotfea/terminal",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "description": "CotfeaOS terminal component: xterm.js window with first-frame WS authentication",

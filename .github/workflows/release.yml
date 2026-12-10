@@ -244,13 +244,13 @@ jobs:
           cat > release/RELEASE_NOTES.md <<EOF
           # CotfeaOS ${RELEASE_TAG}
 
-          ## 相对 0.2.2 的更新
+          ## 相对 0.2.3 的更新
 
-          0.2.3 是相对 0.2.2 的非破坏性更新：新增可选的 GitHub 代理前缀，供受限网络下的在线安装和更新使用。未指定前缀时地址与 0.2.2 完全一致；已有配置、数据、账号库和管理命令保持不变。
+          0.2.4 是相对 0.2.3 的非破坏性更新：修复发布包里终端打不开的问题。v0.2.3 的 \`cotfea-server\` 包中，\`node-pty\` 1.1.0 用动态 require 查找 \`prebuilds/linux-x64/pty.node\`，找不到随包安装的 \`/usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node\`，打开终端时报 \`Failed to load native module: pty.node\`。已有配置、数据、账号库和管理命令保持不变。
 
-          - \`install.sh\` 与 \`cotfea-service update\` 支持 \`--github-prefix PREFIX\` 和 \`--github-prefix=PREFIX\`；也可用环境变量 \`COTFEA_GITHUB_PROXY\`，命令行参数优先。前缀把 GitHub HTTPS 地址从 \`https://HOST/...\` 改写成 \`https://PREFIX/HOST/...\`。
-          - 前缀覆盖 \`api.github.com\` 的最新版本查询、Release 资产（\`SHA256SUMS\` 与 \`.deb\` / \`.tar.gz\` 安装包），以及 \`cotfea-service update\` 下载 \`raw.githubusercontent.com\` 上的 \`install.sh\`。\`--local\` 本地目录安装不访问 GitHub，因此不受影响。
-          - 两个入口仍可只处理一个组件：\`install.sh server|client\` 与 \`cotfea-service update server|client\`。名称 \`--proxy\` 本次未使用，保留给以后。
+          - PR #13 让打包后的 \`server.mjs\` 通过 \`node-pty\` 自身的加载入口，按当前 Node ABI 加载随 deb 分发的预编译模块。Debian 的 \`amd64\` 目录优先，Node 风格的 \`x64\` 目录作为后备；支持的 ABI 仍是 108/115/127/147（Node 18/20/22/26）。
+          - ESM 产物补上 \`__dirname\`，供 \`node-pty\` 的 Unix 终端计算路径；Linux 上使用 \`forkpty\`，不执行 \`spawn-helper\`。
+          - \`--github-prefix PREFIX\` / \`COTFEA_GITHUB_PROXY\` 继续可用；\`install.sh server|client\` 与 \`cotfea-service update server|client\` 仍可只处理被点名的一个组件。
 
           仍然保持：账号库是纯 JSON；\`cotfea-server\` 默认只听 \`127.0.0.1:8081\`；两个包可以独立安装；\`API_VERSION\` 仍是 \`v1\`，版本字段只返回，不做兼容门禁。
 
@@ -276,7 +276,7 @@ jobs:
 
           ## node-pty ABI
 
-          每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22/26 四份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。
+          每 arch 的 \`cotfea-server\` deb 内含 Node 18/20/22/26 四份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，不在目标机编译。0.2.4 修正了打包后的加载入口：先试 Debian 的 \`amd64\`，再试 Node 风格的 \`x64\`；ESM banner 提供 \`__dirname\`。
 
           ## 在线安装
 
