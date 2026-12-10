@@ -1,6 +1,6 @@
 {
   "name": "@cotfea/server",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "CotfeaOS API server: Hono on Node exposing only /api/* on 127.0.0.1:8081",
   "type": "module",
   "private": true,
