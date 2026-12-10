@@ -244,14 +244,12 @@ jobs:
           cat > release/RELEASE_NOTES.md <<EOF
           # CotfeaOS ${RELEASE_TAG}
 
-          ## 相对 0.1.0 的破坏性变更
+          ## 相对 0.2.1 的更新
 
-          版本是 0.2.0，因为安装和运行方式相对 0.1.0 不能原样沿用。仓库此前没有 \`v*\` 标签，也没有 GitHub Release。若本机曾按 0.1.0 自行安装，不要指望覆盖安装能接上旧服务或旧数据：
+          0.2.2 是相对 0.2.1 的非破坏性更新：新增 Node 26 / ABI 147 的 \`node-pty\` 预编译，终端可以在 Node 26 上打开。已有配置、数据、账号库和管理命令保持不变。
 
-          - systemd 从系统服务（\`User=cotfea\`）改为用户服务。谁执行 \`systemctl --user\`，进程和终端 shell 就是谁，且不是 root。不再创建 \`cotfea\` 系统账号。unit 在 \`/usr/lib/systemd/user/\`。
-          - 安装不再依赖 Node.js。deb 不再 \`Depends: nodejs\`。Node.js >= 18 仍是运行时外部依赖，不打进 deb，不锁 22，由之后执行 \`systemctl --user\` 的那个用户自己的环境提供（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。
-          - 配置和数据不再使用 \`/etc/cotfea/config.json\` 与 \`/var/lib/cotfea\`。默认是该用户的 \`~/.config/cotfea/config.json\` 与 \`~/.local/state/cotfea\`（尊重 \`XDG_CONFIG_HOME\` / \`XDG_STATE_HOME\`）。本版本不会自动搬走旧目录里的账号库。
-          - 管理命令一次只能动一个服务，例如 \`cotfea-service enable --now server\` 与 \`cotfea-service enable --now client\`。安装脚本和 postinst 仍不自动 enable / start，也不执行 \`loginctl enable-linger\`。
+          - 每个架构的 \`cotfea-server\` deb 现在内含 Node 18/20/22/26 四份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，也不在现场编译 \`node-pty\`。
+          - 0.2.1 已有的 mise Node 自动发现与 \`cotfea-service update server|client\` 继续可用；安装和日常操作仍由执行 \`systemctl --user\` 的非 root 用户完成。
 
           仍然保持：账号库是纯 JSON；\`cotfea-server\` 默认只听 \`127.0.0.1:8081\`；两个包可以独立安装；\`API_VERSION\` 仍是 \`v1\`，版本字段只返回，不做兼容门禁。
 

@@ -10,7 +10,7 @@ CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照�
 > packaging / scripts / CI / `install.sh` / `Taskfile.yml` 均已写入），**Phase 4
 > 静态一致性审查通过**（裁决 25~27 修正全部核验、跨文件契约闭合；复审另发现并
 > 修复 1 处 CI 首步阻断 —— 当时缺 `pnpm-lock.yaml`，裁决 28）。`pnpm-lock.yaml`、
-> `LICENSE`、`NOTICE` 现已在仓库中。软件版本是 0.2.1。
+> `LICENSE`、`NOTICE` 现已在仓库中。软件版本是 0.2.2。
 >
 > `.github/workflows/release.yml` 会在推送 `v*` tag 或手动运行时构建 4 个
 > `.deb`、4 个 tarball 和 `SHA256SUMS`，再执行 `gh release create`。安装脚本读取

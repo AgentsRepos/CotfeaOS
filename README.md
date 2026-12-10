@@ -13,7 +13,7 @@ and administered entirely from a browser.
 > consistency review has passed** (decisions 25–27 verified, cross-file contracts
 > closed; a follow-up review also found and fixed a first-step CI blocker — missing
 > `pnpm-lock.yaml`, decision 28). `pnpm-lock.yaml`, `LICENSE`, and `NOTICE` are
-> committed. The software version is 0.2.1.
+> committed. The software version is 0.2.2.
 >
 > `.github/workflows/release.yml` builds four `.deb` packages, four tarballs,
 > and `SHA256SUMS` when a `v*` tag is pushed or the workflow is run manually,
