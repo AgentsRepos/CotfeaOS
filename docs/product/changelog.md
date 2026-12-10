@@ -644,6 +644,17 @@
 - 本次不打 tag，不创建 GitHub Release；`v0.2.3` 待本变更合进 main 后由人工推送。
 - 裁决 26 与变更 21/22 的历史记录保留当时版本。`scripts/test-install.sh` 的 `0.1.0` / `0.2.0` 是伪造 Release 文件名与版本比较夹具，`scripts/test-resolve-node.sh` 中的版本是 `update` 逻辑夹具，均不随包版本改写。
 
+## 2026-12-10 · 软件版本 0.2.4
+
+- 全仓当前软件版本从 `0.2.3` 升到 `0.2.4`。`v0.2.3` 已发布，`0.2.4` 不复用已有标签。相对 `0.2.3` 是非破坏性更新。
+- PR #13 修复发布包里终端打不开的问题。v0.2.3 的 `cotfea-server` 包中，`node-pty` 1.1.0 通过动态 require 查找 `prebuilds/linux-x64/pty.node`，找不到随包安装在 `/usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node` 的预编译模块，打开终端时报 `Failed to load native module: pty.node, checked: build/Release, build/Debug, prebuilds/linux-x64`。
+- 打包后的 `server.mjs` 现在走 `node-pty` 自身的加载入口，按 `process.versions.modules` 选 ABI 目录加载预编译模块；Debian 的 `amd64` 目录优先，Node 风格的 `x64` 目录作为后备。支持的 ABI 仍是 108/115/127/147（Node 18/20/22/26）。ESM banner 补上 `__dirname`，供 Unix 终端计算路径；Linux 上使用 `forkpty`，不执行 `spawn-helper`。
+- 根 `package.json`、client / server / terminal 的 `package.json`、terminal `manifest.json`、`SERVER_VERSION` 与 `MIN_CLIENT_VERSION`、auth 测试断言、双语文 README、server 双语文 README、产品 README 以及发版说明同步为 `0.2.4`。deb 的 `Version` 仍由 `scripts/build.mjs` 从根 `package.json` 注入。
+- `.github/workflows/release.yml` 的 Release 正文模板改为相对 `0.2.3` 的非破坏性更新，以终端原生模块加载修复为本次主要内容；`--github-prefix` / `COTFEA_GITHUB_PROXY` 和原安装示例继续保留为仍有效的能力与用法。
+- `API_VERSION` 仍是 `v1`，版本字段仍只返回、不做兼容门禁。账号库、配置和数据路径、默认监听地址、两包独立安装与既有管理命令均不变。
+- 本次不打 tag，不创建 GitHub Release；`v0.2.4` 待本变更合进 main 并由 CI 确认后人工推送。
+- 裁决 26 与变更 21/22 的历史记录保留当时版本。`scripts/test-install.sh` 的 `0.1.0` / `0.2.0` 是伪造 Release 文件名与版本比较夹具，`scripts/test-resolve-node.sh` 中的版本是 `update` 逻辑夹具，均不随包版本改写。
+
 ## 待登记（随交付方案与实现补齐）
 
 - 架构侧对开箱即用机制的选型结果、`node-pty` N-API / ABI 核实结论与编译矩阵。
@@ -651,7 +662,7 @@
   CSP 粒度、终端判定命令集最终取值。
 - 是否单列 `docs/architecture/`（产品文档语言已定稿，见变更 6）。
 - 资源目标实测（arm64 板）。两包共写 `/etc/cotfea/` 已由变更 18 取消：配置和数据按启动用户分开。
-- 基线 v3.1 的 CI 验证结果。首版软件版本已定为 `0.2.0`（见上文「软件版本 0.2.0」）；标签 `v0.1.0`、`v0.2.0`、`v0.2.1` 与 `v0.2.2` 均已发布。
+- 基线 v3.1 的 CI 验证结果。首版软件版本已定为 `0.2.0`（见上文「软件版本 0.2.0」）；标签 `v0.1.0`、`v0.2.0`、`v0.2.1`、`v0.2.2` 与 `v0.2.3` 均已发布。
 - ~~首次 Linux / CI 构建生成的 `pnpm-lock.yaml` 提交回仓库~~ **已完成**：
   `pnpm-lock.yaml` 已在仓库中，三处安装入口走 `--frozen-lockfile`。裁决 28 的
   无锁文件分支仍留在脚本里。

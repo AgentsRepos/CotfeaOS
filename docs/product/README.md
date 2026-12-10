@@ -27,7 +27,7 @@ CotfeaOS 是面向自建 NAS / 家庭服务器 Linux 用户的开源 Web 桌面 
 > 稳定 GitHub Release，不会自己打 tag 或发布。如果当时没有稳定 Release，它会明确失败
 > 并提示本地构建。CI 仍是构建、冒烟和安装脚本检查的验证入口。
 >
-> **当前软件版本是 `0.2.3`。** 相对 `0.2.2` 为非破坏性更新：新增可选 `--github-prefix PREFIX` 与 `COTFEA_GITHUB_PROXY`，把 GitHub HTTPS 地址改写为 `https://PREFIX/HOST/...`，命令行优先；`server` / `client` 仍可分别安装和更新。相对 `0.1.0` 的 `0.2.0` 破坏性变更仍见 [changelog.md](changelog.md)。`API_VERSION` 仍是 `v1`。`3.1` 仍是需求基线号，不是软件版本。
+> **当前软件版本是 `0.2.4`。** 相对 `0.2.3` 为非破坏性更新：PR #13 修复发布包里 `node-pty` 原生模块的加载路径，打包后的 `server.mjs` 按当前 Node ABI 从 `/usr/lib/cotfea-server/pty/<abi>-linux-<arch>/pty.node` 加载预编译模块，Debian `amd64` 目录优先、`x64` 目录后备，并为 ESM 产物补齐 `__dirname`。相对 `0.1.0` 的 `0.2.0` 破坏性变更仍见 [changelog.md](changelog.md)。`API_VERSION` 仍是 `v1`。`3.1` 仍是需求基线号，不是软件版本。
 >
 > **变更 14 / 裁决 25~27**：本期不做版本门禁（版本字段仅作架构预留）；
 > 全仓软件版本统一 `0.1.0`（`3.1` 是需求基线号）；client unit 用
