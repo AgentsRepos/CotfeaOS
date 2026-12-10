@@ -2,7 +2,7 @@
   "name": "cotfeaos",
   "version": "0.2.4",
   "private": true,
-  "description": "Open-source Web Desktop / NAS management framework for Linux",
+  "description": "Open-source Web desktop for Linux",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.0.0",

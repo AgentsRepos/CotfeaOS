@@ -2,8 +2,8 @@
 
 [English](README.md) · 简体中文
 
-CotfeaOS 是面向 Linux 的开源 Web 桌面 / NAS 管理框架，形态参照飞牛 fnOS，
-定位为装在自建家庭服务器上、通过浏览器完成全部管理。
+CotfeaOS 是面向 Linux 的开源 Web 桌面，定位为装在自建家庭服务器上、
+通过浏览器完成全部管理。
 
 > **状态：基线 v3.1 — 已定稿（2026-11-27），并含变更 12 窗口范围纠正。** 需求基线
 > 已冻结；**Phase 3 实现已落盘完成**（三个独立工程 `apps/{server,client,terminal}`、
@@ -214,5 +214,3 @@ cotfea-service update client
 ## 许可
 
 MIT。见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-
-CotfeaOS 与 fnOS / 飞牛没有官方隶属或背书关系。

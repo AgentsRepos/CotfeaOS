@@ -6,7 +6,7 @@ Section: web
 Priority: optional
 Homepage: https://github.com/AgentsRepos/CotfeaOS
 Description: CotfeaOS client - static Web Desktop served on :8080
- CotfeaOS is an open-source Web Desktop / NAS management framework for Linux.
+ CotfeaOS is an open-source Web desktop for Linux.
  This package ships the Vue3 single-page application and the desktop components
  under /usr/share/cotfea-client, plus a small built-in static file server
  (/usr/lib/cotfea-client/serve.mjs) and its own systemd user unit
