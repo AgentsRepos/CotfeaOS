@@ -2,7 +2,7 @@
 /**
  * scripts/build.mjs —— 为「单个架构」构建两个 CotfeaOS .deb 安装包。
  *
- *   node scripts/build.mjs --arch amd64 [--version 0.2.4] [--node-abis 18,20,22,26]
+ *   node scripts/build.mjs --arch amd64 [--version 0.2.5] [--node-abis 18,20,22,26]
  *
  * 流程（基线 v3.1 / delivery-plan.md §3.8）：
  *   pnpm install（有 pnpm-lock.yaml → --frozen-lockfile；骨架期无锁文件 → --no-frozen-lockfile 生成）

@@ -113,7 +113,7 @@ All responses are `{ok:true,data}` or `{ok:false,error:{code,message}}`
 > or rejection branch exists in this release. No AC-1~21 item requires a gate,
 > the `apiVersion` minor span is an open follow-up (decisions.md §6), and the
 > delivery-plan §7 "gate" wording is a risk-mitigation direction rather than a
-> current implementation item. Software versions are unified as `0.2.4`;
+> current implementation item. Software versions are unified as `0.2.5`;
 > `v3.1` is the requirements baseline number, not a software version.
 
 Status semantics: `401` missing/invalid token (and the shared
