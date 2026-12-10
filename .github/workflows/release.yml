@@ -244,12 +244,13 @@ jobs:
           cat > release/RELEASE_NOTES.md <<EOF
           # CotfeaOS ${RELEASE_TAG}
 
-          ## 相对 0.2.1 的更新
+          ## 相对 0.2.2 的更新
 
-          0.2.2 是相对 0.2.1 的非破坏性更新：新增 Node 26 / ABI 147 的 \`node-pty\` 预编译，终端可以在 Node 26 上打开。已有配置、数据、账号库和管理命令保持不变。
+          0.2.3 是相对 0.2.2 的非破坏性更新：新增可选的 GitHub 代理前缀，供受限网络下的在线安装和更新使用。未指定前缀时地址与 0.2.2 完全一致；已有配置、数据、账号库和管理命令保持不变。
 
-          - 每个架构的 \`cotfea-server\` deb 现在内含 Node 18/20/22/26 四份 \`.node\`（\`<abi>-linux-<arch>/pty.node\`），运行时按 \`process.versions.modules\` 选目录加载；目标机无需 build-essential，也不在现场编译 \`node-pty\`。
-          - 0.2.1 已有的 mise Node 自动发现与 \`cotfea-service update server|client\` 继续可用；安装和日常操作仍由执行 \`systemctl --user\` 的非 root 用户完成。
+          - \`install.sh\` 与 \`cotfea-service update\` 支持 \`--github-prefix PREFIX\` 和 \`--github-prefix=PREFIX\`；也可用环境变量 \`COTFEA_GITHUB_PROXY\`，命令行参数优先。前缀把 GitHub HTTPS 地址从 \`https://HOST/...\` 改写成 \`https://PREFIX/HOST/...\`。
+          - 前缀覆盖 \`api.github.com\` 的最新版本查询、Release 资产（\`SHA256SUMS\` 与 \`.deb\` / \`.tar.gz\` 安装包），以及 \`cotfea-service update\` 下载 \`raw.githubusercontent.com\` 上的 \`install.sh\`。\`--local\` 本地目录安装不访问 GitHub，因此不受影响。
+          - 两个入口仍可只处理一个组件：\`install.sh server|client\` 与 \`cotfea-service update server|client\`。名称 \`--proxy\` 本次未使用，保留给以后。
 
           仍然保持：账号库是纯 JSON；\`cotfea-server\` 默认只听 \`127.0.0.1:8081\`；两个包可以独立安装；\`API_VERSION\` 仍是 \`v1\`，版本字段只返回，不做兼容门禁。
 
@@ -263,7 +264,7 @@ jobs:
           - 目标系统 Debian 12+ / Ubuntu 22.04+，amd64 / arm64
           - **安装不需要 Node.js，deb 不 Depends: nodejs，也不打包 Node、不锁 22**
           - **Node.js >= 18 由执行 \`systemctl --user\` 的那个用户提供**（PATH、nvm、fnm、volta、asdf、nodenv、n 或 mise）。sudo 安装时的 root PATH 不算
-          - 更新单个已安装包：\`cotfea-service update server\` 或 \`cotfea-service update client\`。已经是最新已发布版本则不重装、不重启；本地版本更新则不降级。不要用 sudo 运行 \`cotfea-service\` 本身
+          - 更新单个已安装包：\`cotfea-service update server\` 或 \`cotfea-service update client\`，需要代理时可追加 \`--github-prefix PREFIX\`。已经是最新已发布版本则不重装、不重启；本地版本更新则不降级。不要用 sudo 运行 \`cotfea-service\` 本身
           - 登录 CotfeaOS = 获得该 server 宿主机的 shell，身份是启动 \`cotfea-server\` 的那个非 root 用户
 
           ## 安装顺序（重要）
@@ -283,10 +284,14 @@ jobs:
           之后用 systemctl --user 启动的那个用户需要 Node.js >= 18。
           不带包名时，脚本从 GitHub 下载**本架构**的 \`cotfea-server\` 与 \`cotfea-client\`，只走 HTTPS，并对照上面的 \`SHA256SUMS\` 校验。\`server\` 或 \`client\` 只安装其中一个（另一个不会下载）。有 \`dpkg\` 时安装 .deb；没有 \`dpkg\` 时才把对应 tar.gz 解到系统根目录。两种路径都**不** enable / start。\`cotfea-server\` 只听 \`127.0.0.1:8081\`，\`cotfea-client\` 默认听 \`0.0.0.0:8080\`。
 
+          需要通过代理读取 GitHub 时，给 \`install.sh\` 追加 \`--github-prefix PREFIX\`（也接受 \`--github-prefix=PREFIX\`）；或者通过 \`COTFEA_GITHUB_PROXY\` 提供同一个前缀。\`sudo\` 可能丢掉环境变量，经 \`sudo\` 安装时优先用命令行参数。
+
           \`\`\`sh
           curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh
           curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server
           curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client
+          curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- server --github-prefix gh-proxy.example
+          curl -fsSL https://raw.githubusercontent.com/AgentsRepos/CotfeaOS/main/install.sh | sudo sh -s -- client --github-prefix gh-proxy.example
           \`\`\`
 
           已经在本地构建好的目录不访问 GitHub：
