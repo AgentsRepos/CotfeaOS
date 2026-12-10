@@ -23,7 +23,7 @@ const require = createRequire(import.meta.url);
 /**
  * The deb / CI name addon directories with Debian arch names (amd64/arm64),
  * while Node's process.arch reports x64/arm64. Probe the Debian name first,
- * then the raw Node value. Keep in sync with PTY_ADDON_SHIM in build.mjs.
+ * then the raw Node value. Keep in sync with the loader in pty-build-plugin.mjs.
  */
 function ptyArchNames(): string[] {
   return process.arch === 'x64' ? ['amd64', 'x64'] : [process.arch];

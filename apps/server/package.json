@@ -12,7 +12,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/store.test.mjs test/auth.test.mjs test/ws.test.mjs test/config.test.mjs"
+    "test": "node --test test/store.test.mjs test/auth.test.mjs test/ws.test.mjs test/config.test.mjs test/pty-abi.test.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.19",
