@@ -6,13 +6,13 @@ import { dirname, join } from 'node:path';
 // Single source of truth for the version FIELDS returned by `/setup/status`
 // and `/meta`. This release only returns them as an architecture reservation:
 // NO compatibility gate / rejection is performed (decision 25). Software
-// versions are unified as 0.2.2; "v3.1" is the requirements baseline number,
+// versions are unified as 0.2.3; "v3.1" is the requirements baseline number,
 // NOT a software version. API_VERSION is the API contract version (a separate
-// scheme) and stays 'v1'. 0.2.2 is a non-breaking update adding prebuilt
-// node-pty for Node 26 (ABI 147), so the terminal can open on Node 26.
-export const SERVER_VERSION = '0.2.2';
+// scheme) and stays 'v1'. 0.2.3 is a non-breaking update adding an optional
+// GitHub proxy prefix for HTTPS reads.
+export const SERVER_VERSION = '0.2.3';
 export const API_VERSION = 'v1';
-export const MIN_CLIENT_VERSION = '0.2.2';
+export const MIN_CLIENT_VERSION = '0.2.3';
 
 export const API_BASE = '/api/_core/v1';
 export const TERMINAL_WS_PATH = '/api/terminal/v1/ws';
